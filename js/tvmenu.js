@@ -90,7 +90,6 @@ export class TVMenu {
     this.regions = [];               // zones cliquables du dernier dessin
     this.images = new Map();
     this.teintes = new Map();
-    this.repartitions = new Map();   // rangement en colonnes déjà calculé (étiquettes)
     this.base = 1;                   // opacité du calque en cours de dessin
 
     // animation
@@ -587,22 +586,23 @@ export class TVMenu {
   }
 
   // ---------- "etiquettes" : un titre et ses étiquettes (le détail est découpé aux « · ») ----------
-  // Les groupes sont rangés en colonnes, chacun à sa hauteur. La taille des étiquettes
+  // Les groupes forment une grille, trois par ligne et dans l'ordre du fichier : sur une même
+  // ligne, ils partent de la même hauteur et font la même taille. La taille des étiquettes
   // s'adapte pour que tout tienne à l'écran ; au-delà, la section défile.
   page_etiquettes(s) {
     const g = this.g, n = s.elements.length, accent = this.teinte(s);
     const cols = Math.min(3, n), gapX = 30, w = (ZONE.w - gapX * (cols - 1)) / cols;
-    this.cols = 0;   // colonnes inégales : les flèches vont « au plus proche » (voir voisin)
+    this.cols = cols;
     let L;
     for (const k of [1.14, 1.08, 1.02, 0.97, 0.93, 0.89, 0.85, 0.82]) {   // la plus grande taille qui tient à l'écran
       L = this.mesurerEtiquettes(s, w, cols, k);
       if (L.hauteur <= ZONE.h) break;
     }
-    const k = L.k, ys = Array(cols).fill(ZONE.y);
+    const k = L.k;
     s.elements.forEach((el, i) => {
-      const G = L.groupes[i], col = L.colonnes[i], x = ZONE.x + col * (w + gapX), y = ys[col];
-      ys[col] += G.h + L.ecart;
-      this.fondLigne(x, y, w, G.h, this.aLeFocus(i));
+      const G = L.groupes[i], rangee = Math.floor(i / cols);
+      const x = ZONE.x + (i % cols) * (w + gapX), y = ZONE.y + L.hauts[rangee], h = L.rangees[rangee];
+      this.fondLigne(x, y, w, h, this.aLeFocus(i));
       g.fillStyle = '#fff'; g.font = font(700, L.fT);
       g.fillText(ellipsize(g, el.texte, w - 56), x + 28, y + Math.round(40 * k));
       g.fillStyle = accent; rr(g, x + 28, y + Math.round(66 * k), Math.round(54 * k), Math.max(3, Math.round(5 * k)), 3); g.fill();
@@ -620,12 +620,12 @@ export class TVMenu {
       }
       const action = this.actionDe(el, i);
       if (action) { g.fillStyle = 'rgba(255,255,255,.75)'; g.font = font(600, L.fT); g.textAlign = 'right'; g.fillText(action === 'lien' ? '↗' : '›', x + w - 26, y + Math.round(40 * k)); g.textAlign = 'left'; }
-      this.zoneItem(i, x, y, w, G.h);
+      this.zoneItem(i, x, y, w, h);
     });
     return L.hauteur;
   }
 
-  /** Mesure les groupes d'étiquettes à l'échelle k, puis les répartit en colonnes. */
+  /** Mesure les groupes d'étiquettes à l'échelle k, puis la hauteur de chaque ligne de la grille. */
   mesurerEtiquettes(s, w, cols, k) {
     const g = this.g, R = v => Math.round(v * k), large = w - 56;
     const L = { k, fT: R(31), fC: R(23), fP: R(25), lh: R(36), ch: R(46), gc: R(10), pad: R(32), haut: R(90), bas: R(12), ecart: R(16) };
@@ -647,12 +647,12 @@ export class TVMenu {
       });
       return { puces, h: L.haut + (rang + 1) * (L.ch + L.gc) - L.gc + L.bas };
     });
-    const hs = L.groupes.map(G => G.h), cle = cols + '|' + L.ecart + '|' + hs.join(',');
-    if (!this.repartitions.has(cle)) this.repartitions.set(cle, repartir(hs, cols, L.ecart));
-    L.colonnes = this.repartitions.get(cle);
-    const H = Array(cols).fill(-L.ecart);
-    L.colonnes.forEach((c, i) => { H[c] += hs[i] + L.ecart; });
-    L.hauteur = Math.max(0, ...H);
+    L.rangees = [];   // hauteur de chaque ligne de la grille : celle de son groupe le plus haut
+    L.groupes.forEach((G, i) => { const r = Math.floor(i / cols); L.rangees[r] = Math.max(L.rangees[r] || 0, G.h); });
+    L.hauts = [];     // où commence chaque ligne, depuis le haut de la zone
+    let y = 0;
+    for (const h of L.rangees) { L.hauts.push(y); y += h + L.ecart; }
+    L.hauteur = Math.max(0, y - L.ecart);
     return L;
   }
 
@@ -869,14 +869,6 @@ export class TVMenu {
   keySection(key) {
     const s = this.sections[this.ouverte], n = s.elements.length, cols = Math.max(1, this.cols);
     const surElements = this.focus === 'elements';
-    if (surElements && !this.cols && key.startsWith('Arrow')) {   // colonnes inégales : on va à l'élément le plus proche
-      const v = this.voisin(key);
-      if (v >= 0) this.setFocus('elements', v);
-      else if (key === 'ArrowUp' && s.bouton) this.setFocus('bouton');
-      else if (key === 'ArrowDown' && this.defilCible < this.defilMax - 1) { this.defilCible = Math.min(this.defilMax, this.defilCible + 160); this.onSound('focus'); }
-      else this.onSound('limit');
-      return true;
-    }
     switch (key) {
       case 'ArrowRight':
         if (surElements && this.item % cols < cols - 1 && this.item + 1 < n) this.setFocus('elements', this.item + 1);
@@ -907,24 +899,6 @@ export class TVMenu {
       case 'Escape': case 'Backspace': this.fermerSection(); return true;
     }
     return false;
-  }
-
-  /** Élément le plus proche dans la direction d'une flèche (mises en page en colonnes inégales). */
-  voisin(touche) {
-    const c = this.cadres[this.item];
-    if (!c) return -1;
-    const cx = c.x + c.w / 2, cy = c.y + c.h / 2, horizontal = touche === 'ArrowRight' || touche === 'ArrowLeft';
-    let meilleur = -1, score = Infinity;
-    this.cadres.forEach((o, i) => {
-      if (!o || i === this.item) return;
-      const dx = o.x + o.w / 2 - cx, dy = o.y + o.h / 2 - cy;
-      const avance = touche === 'ArrowRight' ? dx : touche === 'ArrowLeft' ? -dx : touche === 'ArrowDown' ? dy : -dy;
-      const ecart = Math.abs(horizontal ? dy : dx);
-      if (avance < 20 || (!horizontal && ecart > c.w / 2)) return;   // haut / bas : on reste dans sa colonne
-      const sc = avance + ecart * 0.6;
-      if (sc < score) { score = sc; meilleur = i; }
-    });
-    return meilleur;
   }
 
   keyDetail(key) {
@@ -1238,30 +1212,6 @@ function decouper(texte) {
   const parts = String(texte || '').split(/\s+·\s+/);
   const date = parts.length > 1 && /\d/.test(parts[parts.length - 1]) ? parts.pop() : '';
   return { titre: parts[0], suite: parts.slice(1).join(' · '), date };
-}
-
-/**
- * Répartit des blocs de hauteurs `hs` dans `cols` colonnes pour que la plus haute soit la plus basse possible.
- * Dans une colonne, l'ordre d'origine est conservé ; à égalité, on garde la répartition la plus proche de l'ordre de lecture.
- */
-function repartir(hs, cols, ecart) {
-  const n = hs.length;
-  if (cols <= 1 || n <= 1) return hs.map(() => 0);
-  if (n > 10) {   // trop de combinaisons : on remplit simplement la colonne la moins haute
-    const H = Array(cols).fill(0);
-    return hs.map(h => { let c = 0; for (let j = 1; j < cols; j++) if (H[j] < H[c]) c = j; H[c] += h + ecart; return c; });
-  }
-  const a = Array(n).fill(0), H = Array(cols).fill(0), total = Math.pow(cols, n);
-  let meilleur = a.slice(), min = Infinity;
-  for (let code = 0; code < total; code++) {
-    let c = code, max = 0;
-    for (let i = n - 1; i >= 0; i--) { a[i] = c % cols; c = Math.floor(c / cols); }   // le premier bloc pèse le plus : ordre de lecture
-    H.fill(-ecart);
-    for (let i = 0; i < n; i++) H[a[i]] += hs[i] + ecart;
-    for (let j = 0; j < cols; j++) if (H[j] > max) max = H[j];
-    if (max < min - 0.5) { min = max; meilleur = a.slice(); }
-  }
-  return meilleur;
 }
 
 function iconeDuLien(lien) {
