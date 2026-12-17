@@ -81,13 +81,13 @@
       "couleurs": ["#f5b400", "#ff7a45"],
       "elements": [
         { "texte": "Intelligence artificielle", "detail": "IA générative · Agents IA · Prompt engineering · Claude Code · MCP (Model Context Protocol) · Dust · ChatGPT, Claude, Mistral" },
-        { "texte": "Data", "detail": "Python · SQL · Excel · Power BI · Databricks · Jupyter / Colab · Matplotlib · Supabase (PostgreSQL) · Collecte de données web" },
+        { "texte": "Data", "detail": "Python · Matplotlib · SQL · Excel · Power BI · Databricks · Supabase (PostgreSQL) · Jupyter / Colab · Collecte de données web" },
         { "texte": "Automatisation et déploiement", "detail": "Automatisation et no-code · n8n · Docker · Vercel · GitHub / VS Code" },
         { "texte": "Mathématiques", "detail": "Analyse · Équations différentielles · Algèbre linéaire · Calcul matriciel · Probabilités · Statistiques · Arithmétique et cryptographie · Géométrie · Logique et démonstration" },
         { "texte": "Mathématiques appliquées", "detail": "Optimisation · Modélisation mathématique · Analyse numérique · Théorie du signal · Méthodes numériques en Python · Algorithmique" },
+        { "texte": "Terrain", "detail": "Vente et relation client · Management d'équipe · Gestion des stocks · Gestion des plannings · Commandes fournisseurs · Logiciels de caisse · Suivi du chiffre d'affaires" },
         { "texte": "Bureautique et collaboration", "detail": "Google Workspace · Microsoft Office · Notion · Canva / Figma" },
         { "texte": "Business", "detail": "Gestion de projet · Business plan · Entrepreneuriat" },
-        { "texte": "Terrain", "detail": "Vente et relation client · Management d'équipe · Gestion des stocks · Gestion des plannings · Commandes fournisseurs · Logiciels de caisse · Suivi du chiffre d'affaires" },
         { "texte": "Langues", "detail": "Français (langue maternelle) · Anglais B2 · Espagnol B1" }
       ],
       "bouton": { "texte": "Me contacter", "action": "section", "cible": "contact" }

@@ -76,7 +76,7 @@ Chaque section choisit la mise en page de son écran avec `"affichage"` :
 |----------------|--------------|------------|
 | `"profil"`     | carte d'identité à gauche (photo ou initiales, ce que tu recherches, ville), points clés à droite | Profil |
 | `"cartes"`     | grandes cartes : titre, texte, et « Ouvrir la fiche » s'il y a une `"page"` (utilisé si rien n'est indiqué) | Projets |
-| `"etiquettes"` | un titre et des étiquettes : le `detail` est découpé à chaque « · ». Les groupes se rangent en colonnes et la taille du texte s'adapte pour que tout tienne à l'écran | Compétences |
+| `"etiquettes"` | un titre et des étiquettes : le `detail` est découpé à chaque « · ». Les groupes forment une grille de trois par ligne, dans l'ordre du fichier : ceux d'une même ligne sont alignés et de même hauteur. La taille du texte s'adapte pour que tout tienne à l'écran, donc mieux vaut mettre sur la même ligne des groupes de taille proche | Compétences |
 | `"frise"`      | frise chronologique : la date est la fin du `texte`, après le dernier « · » (ex. `"Vendeur · adidas · Étés 2020 – 2024"`) | Expériences, Formation |
 | `"contact"`    | grandes touches avec une icône choisie d'après le `lien` (email, lien, PDF) | Contact |
 
