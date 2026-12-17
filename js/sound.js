@@ -81,6 +81,10 @@ export class UISound {
         this.tone(987.8, { dur: 0.08, gain: 0.04 }); break;
       case 'open':   // validation
         this.tone(1046.5, { dur: 0.25, gain: 0.055 }); this.tone(1568, { dur: 0.4, gain: 0.045, delay: 0.06 }); break;
+      case 'launch': // lancement d'une section : la vignette remplit l'écran
+        this.whoosh({ dur: 0.7, gain: 0.02, from: 320, to: 2400 });
+        this.tone(783.99, { dur: 0.45, gain: 0.04, delay: 0.04 }); this.tone(1174.66, { dur: 0.7, gain: 0.035, delay: 0.16 });
+        break;
       case 'back':
         this.tone(1174.7, { dur: 0.12, gain: 0.04 }); this.tone(880, { dur: 0.2, gain: 0.035, delay: 0.05 }); break;
       case 'limit':  // bout de liste

@@ -1,23 +1,50 @@
 // =====================================================================
 //  tvmenu.js — Le menu "façon console" affiché sur la télé.
 //
-//  • L'interface (vignettes, textes, boutons) est dessinée sur un canvas
-//    1920×1080 transparent.
-//  • Le fond animé (vagues de lumière, reflets, scintillements) est calculé
-//    par un shader : il bouge en permanence sans coût pour le canvas.
-//  • Toutes les données viennent de content.json : ajouter / retirer une
-//    section suffit, le menu s'adapte (défilement au-delà de 6 vignettes).
+//  Trois écrans, comme sur une console :
+//   1. ACCUEIL : une rangée de vignettes (une par section de content.json)
+//      avec leur nom. On en choisit une et on la « lance ».
+//   2. SECTION : la vignette grandit, remplit l'écran, puis la section
+//      s'ouvre sur son propre écran. Sa mise en page dépend de "affichage"
+//      dans content.json :
+//         "profil"      carte d'identité + points clés
+//         "cartes"      grandes cartes (projets) — utilisé par défaut
+//         "etiquettes"  groupes d'étiquettes (compétences)
+//         "frise"       frise chronologique (expériences, formation)
+//         "contact"     grandes touches (email, LinkedIn, CV…)
+//   3. FICHE : un élément qui a une "page" s'ouvre en grand (texte, image, lien).
 //
-//  Navigation :  ← →  sections   ↑ ↓  contenu   Entrée  ouvrir   Échap  retour
+//  • L'interface est dessinée sur un canvas 1920×1080 transparent ; le fond
+//    animé (vagues de lumière, scintillements) est calculé par un shader.
+//  • Toutes les données viennent de content.json.
+//  • Réglages (taille des vignettes, durée du lancement) : objet MENU ci-dessous.
+//
+//  Navigation :  ← → ↑ ↓  se déplacer   Entrée  ouvrir   Échap  revenir
 // =====================================================================
 import * as THREE from 'three';
 import { iconPath } from './icons.js';
-import { hasPage, pageParagraphs, elementLink } from './content.js';
+import { pageParagraphs, elementLink } from './content.js';
 import { maintenant } from './eclairage.js';
 
 const W = 1920, H = 1080;
 const FONT = 'Inter, system-ui, -apple-system, Segoe UI, sans-serif';
 const font = (weight, size) => `${weight} ${size}px ${FONT}`;
+
+/** Réglages du menu (tailles en pixels de l'écran 1920 × 1080, durées en secondes). */
+export const MENU = {
+  vignette: { petite: 220, grande: 300, ecart: 30, bas: 552 },   // vignettes de l'accueil
+  lancement: 0.85,   // animation quand on lance une section
+  fermeture: 0.38,   // retour à l'accueil
+};
+const MARGE = 80;
+const ZONE = { x: MARGE, y: 306, w: W - 2 * MARGE, h: 676 };   // zone de contenu d'un écran de section
+const AFFICHAGES = ['profil', 'cartes', 'etiquettes', 'frise', 'contact'];
+const TOUCHES = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape', 'Backspace', 'Home', 'End'];
+
+const clamp01 = x => Math.min(1, Math.max(0, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const ease = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 export class TVMenu {
   /**
@@ -27,7 +54,9 @@ export class TVMenu {
   constructor(content, opts = {}) {
     this.profil = content.profil;
     this.sections = content.sections;
-    this.maxVisible = Math.max(3, content.reglages.vignettesVisibles || 6);
+    const V = MENU.vignette;
+    const capacite = Math.floor((W - 2 * MARGE - V.grande) / (V.petite + V.ecart)) + 1;   // vignettes qui tiennent à l'écran
+    this.maxVisible = Math.max(3, Math.min(capacite, content.reglages.vignettesVisibles || 6));
     this.onAction = opts.onAction || (() => {});
     this.onAnnounce = opts.onAnnounce || (() => {});
     this.onSound = opts.onSound || (() => {});
@@ -44,28 +73,41 @@ export class TVMenu {
     this.uniforms = this.material.uniforms;
 
     const start = this.sections.findIndex(s => s.id === content.reglages.sectionDepart);
-    this.sel = Math.max(0, start);   // section sélectionnée
+    this.sel = Math.max(0, start);   // vignette sélectionnée (accueil)
     this.offset = 0;                 // première vignette visible (défilement)
-    this.focus = 'tiles';            // 'tiles' | 'list' | 'button'
-    this.item = 0;                   // élément focalisé dans la liste
-    this.detail = null;              // sous-page ouverte
+    this.vue = 'accueil';            // 'accueil' | 'section'
+    this.ouverte = this.sel;         // section lancée
+    this.focus = 'elements';         // dans une section : 'elements' | 'bouton'
+    this.item = 0;                   // élément focalisé
+    this.cols = 1;                   // colonnes de la mise en page affichée (navigation ← →)
+    this.cadres = [];                // emplacement des éléments (pour le défilement)
+    this.coupes = new Set();         // éléments dont le texte ne tient pas : ils s'ouvrent en fiche
+    this.cadresVignettes = [];       // emplacement des vignettes (départ de l'animation de lancement)
+    this.cadreBouton = null;
+    this.detail = null;              // fiche ouverte
+    this.trans = null;               // animation en cours (lancement / retour à l'accueil)
     this.hover = null;               // zone survolée à la souris
     this.regions = [];               // zones cliquables du dernier dessin
     this.images = new Map();
+    this.teintes = new Map();
+    this.base = 1;                   // opacité du calque en cours de dessin
 
     // animation
     this.w = this.sections.map((_, i) => (i === this.sel ? 1 : 0));   // grossissement des vignettes
-    this.scroll = 0; this.fade = 1; this.hoverTV = 0; this.hoverTarget = 0;
+    this.scroll = 0; this.scrollTarget = 0;                            // défilement des vignettes
+    this.defil = 0; this.defilCible = 0; this.defilMax = 0; this.suivre = false;   // défilement d'une section
+    this.fade = 1; this.hoverTV = 0; this.hoverTarget = 0;
     this.dirty = true;
     this.targetA = new THREE.Color(); this.targetB = new THREE.Color();
     this.setSectionColors(true);
 
     // photo de profil facultative (content.json → profil.photo)
-    if (this.profil.photo) this.photo = this.getImage(this.profil.photo);
+    if (this.profil.photo) this.portrait = this.getImage(this.profil.photo);
 
     this.draw();
   }
 
+  /** Section sélectionnée sur l'accueil (c'est aussi celle qui est ouverte). */
   get section() { return this.sections[this.sel]; }
 
   setSectionColors(immediate) {
@@ -79,7 +121,7 @@ export class TVMenu {
   /** Survol de la télé depuis le salon (léger halo). */
   setHover(on) { this.hoverTarget = on ? 1 : 0; }
 
-  /** À appeler à chaque image : anime le fond, les vignettes et les fondus. */
+  /** À appeler à chaque image : anime le fond, les vignettes, les fondus et les lancements. */
   update(dt) {
     const u = this.uniforms;
     u.uTime.value += dt;
@@ -95,15 +137,25 @@ export class TVMenu {
       if (Math.abs(d) > 0.002) { this.w[i] += d * kw; animating = true; } else this.w[i] = tgt;
     }
     if (Math.abs(this.scrollTarget - this.scroll) > 0.5) { this.scroll += (this.scrollTarget - this.scroll) * kw; animating = true; }
-    else this.scroll = this.scrollTarget ?? 0;
+    else this.scroll = this.scrollTarget;
+    if (Math.abs(this.defilCible - this.defil) > 0.5) { this.defil += (this.defilCible - this.defil) * kw; animating = true; }
+    else this.defil = this.defilCible;
     if (this.fade < 0.995) { this.fade = this.instant ? 1 : this.fade + (1 - this.fade) * (1 - Math.exp(-dt * 9)); animating = true; }
     else this.fade = 1;
+    if (this.trans) {
+      this.trans.p += dt / this.trans.duree;
+      if (this.trans.p >= 1) { const fin = this.trans.fin; this.trans = null; if (fin) fin(); }
+      animating = true;
+    }
     if (animating || this.dirty) this.draw();
   }
 
   // ------------------------------------------------------------------
   //  Dessin
   // ------------------------------------------------------------------
+  /** Opacité : toujours passer par ici (les écrans se fondent l'un dans l'autre pendant les animations). */
+  a(v = 1) { this.g.globalAlpha = clamp01(this.base * v); }
+
   draw() {
     const g = this.g;
     this.dirty = false;
@@ -111,24 +163,29 @@ export class TVMenu {
     g.clearRect(0, 0, W, H);
     g.save();
     g.textBaseline = 'middle'; g.textAlign = 'left';
-    this.drawHeader();
+    this.base = 1; this.a();
     if (!this.sections.length) {
       g.fillStyle = '#fff'; g.font = font(700, 56);
-      g.fillText('Ajoute une section dans content.json', 80, 520);
-    } else if (this.detail) this.drawDetail();
+      g.fillText('Ajoute une section dans content.json', MARGE, 520);
+    } else if (this.trans) this.drawTransition();
+    else if (this.detail) this.drawDetail();
+    else if (this.vue === 'section') this.drawSection();
     else this.drawHome();
+    this.base = 1; this.a();
+    this.drawHeader();
     g.restore();
+    if (this.trans) this.regions = [];   // aucun clic pendant une animation
     this.texture.needsUpdate = true;
   }
 
+  /** Barre du haut : profil à gauche, état (wifi, manette, heure) à droite. */
   drawHeader() {
     const g = this.g;
-    // profil (photo ou initiales)
     g.save();
     g.beginPath(); g.arc(110, 80, 30, 0, 7); g.closePath();
-    if (this.photo && this.photo.ok) {
+    if (this.portrait && this.portrait.ok) {
       g.clip();
-      const im = this.photo.el, k = Math.max(60 / im.width, 60 / im.height);
+      const im = this.portrait.el, k = Math.max(60 / im.width, 60 / im.height);
       g.drawImage(im, 110 - im.width * k / 2, 80 - im.height * k / 2, im.width * k, im.height * k);
     } else {
       g.fillStyle = '#3d8bff'; g.fill();
@@ -137,8 +194,7 @@ export class TVMenu {
     }
     g.restore();
     g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = font(600, 28); g.fillText(this.profil.nom, 156, 81);
-    // barre d'état : manette, wifi, heure
-    const d = maintenant();   // heure réelle (ou heure forcée avec ?heure=)
+    const d = maintenant();   // heure du salon
     g.textAlign = 'right'; g.fillStyle = '#d7e3ff'; g.font = font(500, 28);
     g.fillText(d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), 1830, 81);
     g.textAlign = 'left';
@@ -151,132 +207,81 @@ export class TVMenu {
   drawFooter(text) {
     const g = this.g;
     g.fillStyle = '#c9d6f5'; g.font = font(500, 24); g.textAlign = 'right';
-    g.fillText(text, 1840, 1040); g.textAlign = 'left';
+    g.fillText(text, W - MARGE, 1040); g.textAlign = 'left';
   }
 
-  /** Écran d'accueil : vignettes + contenu de la section sélectionnée. */
+  // ------------------------------------------------------------------
+  //  1. ACCUEIL : les vignettes et leur nom, puis la section choisie
+  // ------------------------------------------------------------------
   drawHome() {
-    const g = this.g, s = this.section, N = this.sections.length;
+    const g = this.g, s = this.section, N = this.sections.length, V = MENU.vignette;
     this.ensureVisible();
 
     // --- vignettes (grossissement animé, défilement fluide) ---
-    g.font = font(600, 30);
     const xs = [], sizes = [];
-    let x = 80;
+    let x = MARGE;
     for (let i = 0; i < N; i++) {
-      const w = this.w[i], sz = 150 + 60 * w;
-      const labelGap = Math.max(120, g.measureText(this.sections[i].label).width + 70);
+      const sz = lerp(V.petite, V.grande, this.w[i]);
       xs.push(x); sizes.push(sz);
-      x += sz + 26 + (labelGap - 26) * w;
+      x += sz + V.ecart;
     }
-    this.scrollTarget = xs[this.offset] - 80;
-    if (this.scroll === undefined || Number.isNaN(this.scroll)) this.scroll = this.scrollTarget;
+    this.scrollTarget = xs[this.offset] - MARGE;
+    if (Number.isNaN(this.scroll)) this.scroll = this.scrollTarget;
+    this.cadresVignettes = [];
     for (let i = 0; i < N; i++) {
       const t = this.sections[i], w = this.w[i], sz = sizes[i];
-      const tx = xs[i] - this.scroll, ty = 180 - 30 * w;
+      const tx = xs[i] - this.scroll, ty = V.bas - sz;
+      this.cadresVignettes[i] = { x: tx, y: ty, w: sz, h: sz, r: 26, icone: 3.4 + 1.6 * w };
       if (tx > W || tx + sz < 0) continue;
       const hov = this.isHover('tile', i);
-      // vignette inactive
-      g.globalAlpha = 1 - w;
-      g.fillStyle = `rgba(8,16,40,${hov ? .38 : .5})`; rr(g, tx, ty, sz, sz, 22); g.fill();
-      g.strokeStyle = `rgba(255,255,255,${hov ? .5 : .16})`; g.lineWidth = 2; g.stroke();
-      // vignette active (dégradé de la section)
+      // vignette au repos (verre sombre)
+      this.a(1 - w);
+      g.fillStyle = `rgba(8,16,40,${hov ? .36 : .5})`; rr(g, tx, ty, sz, sz, 26); g.fill();
+      g.strokeStyle = `rgba(255,255,255,${hov ? .55 : .16})`; g.lineWidth = 2; g.stroke();
+      // vignette sélectionnée (dégradé de la section)
       if (w > 0.01) {
-        g.globalAlpha = w;
-        g.save(); g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 40; g.shadowOffsetY = 14;
+        this.a(w);
+        g.save(); g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 46; g.shadowOffsetY = 16;
         const tg = g.createLinearGradient(tx, ty, tx + sz, ty + sz);
         tg.addColorStop(0, t.couleurs[0]); tg.addColorStop(1, t.couleurs[1]);
-        g.fillStyle = tg; rr(g, tx, ty, sz, sz, 22); g.fill(); g.restore();
-        g.strokeStyle = this.focus === 'tiles' ? '#fff' : 'rgba(255,255,255,.45)';
-        g.lineWidth = this.focus === 'tiles' ? 6 : 3;
-        rr(g, tx - 7, ty - 7, sz + 14, sz + 14, 28); g.stroke();
-        g.fillStyle = '#fff'; g.font = font(600, 30);
-        g.fillText(t.label, tx + sz + 30, ty + sz / 2 + 2);
+        g.fillStyle = tg; rr(g, tx, ty, sz, sz, 26); g.fill(); g.restore();
+        const sh = g.createLinearGradient(tx, ty, tx, ty + sz * 0.6);   // reflet
+        sh.addColorStop(0, 'rgba(255,255,255,.2)'); sh.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = sh; rr(g, tx, ty, sz, sz, 26); g.fill();
+        g.strokeStyle = '#fff'; g.lineWidth = 6; rr(g, tx - 8, ty - 8, sz + 16, sz + 16, 33); g.stroke();
       }
-      g.globalAlpha = 1;
-      drawIcon(g, t.icone, tx + sz / 2, ty + sz / 2, 2.6 + 1.0 * w, 1.6, '#fff');
-      this.regions.push({ kind: 'tile', index: i, x: tx, y: ty, w: sz, h: sz });
+      this.a(1);
+      drawIcon(g, t.icone, tx + sz / 2, ty + sz / 2, 3.4 + 1.6 * w, 1.5, '#fff');
+      // le nom, sous la vignette
+      this.a(0.7 + 0.3 * w);
+      g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = font(w > 0.5 ? 700 : 500, 25 + 5 * w);
+      g.fillText(ellipsize(g, t.label, sz + V.ecart - 10), tx + sz / 2, V.bas + 46);
+      g.textAlign = 'left';
+      this.a(1);
+      this.regions.push({ kind: 'tile', index: i, x: tx, y: ty, w: sz, h: sz + 66 });
     }
     const end = Math.min(N, this.offset + this.maxVisible);
-    if (this.offset > 0) this.drawChevron(44, 255, '‹', 'prev');
-    if (end < N) this.drawChevron(1876, 255, '›', 'next');
+    if (this.offset > 0) this.drawChevron(40, V.bas - V.petite / 2, '‹', 'prev');
+    if (end < N) this.drawChevron(W - 40, V.bas - V.petite / 2, '›', 'next');
 
-    // --- contenu (fondu + léger glissement) ---
+    // --- la section sélectionnée : son titre, sa phrase, et le bouton qui la lance ---
     g.save();
-    g.globalAlpha = this.fade;
-    g.translate(0, (1 - this.fade) * 26);
-
-    g.fillStyle = '#fff'; g.font = font(800, fitFont(g, s.titre, 800, 96, 1760));
-    g.fillText(s.titre, 80, 462);
-    g.fillStyle = '#d7e3ff'; g.font = font(400, 36);
-    g.fillText(ellipsize(g, s.sousTitre, 1760), 82, 530);
-
-    const n = s.elements.length;
-    const top = 580, bottom = s.bouton ? 900 : 1000, gapY = 12;
-    const rowH = n ? Math.max(44, Math.min(68, (bottom - top) / n - gapY)) : 0;
-    const fs = rowH >= 60 ? 30 : rowH >= 52 ? 27 : 24;
-    s.elements.forEach((el, i) => {
-      const y = top + i * (rowH + gapY);
-      const focused = this.focus === 'list' && this.item === i;
-      const hov = this.isHover('item', i);
-      const actionable = hasPage(el) || !!elementLink(el);
-      if (focused) {
-        g.save(); g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 24; g.shadowOffsetY = 8;
-        g.fillStyle = '#eef2fd'; rr(g, 80, y, 880, rowH, 14); g.fill(); g.restore();
-      } else {
-        g.fillStyle = `rgba(10,20,50,${hov && actionable ? .45 : .36})`; rr(g, 80, y, 880, rowH, 14); g.fill();
-        g.strokeStyle = `rgba(255,255,255,${hov && actionable ? .3 : .09})`; g.lineWidth = 1.5; g.stroke();
-      }
-      g.fillStyle = focused ? '#0b1630' : '#f2f5ff'; g.font = font(focused ? 600 : 500, fs);
-      g.fillText(ellipsize(g, el.texte, actionable ? 760 : 820), 110, y + rowH / 2 + 1);
-      if (actionable) {
-        g.fillStyle = focused ? '#0b1630' : 'rgba(255,255,255,.55)'; g.font = font(600, fs); g.textAlign = 'right';
-        g.fillText(hasPage(el) ? '›' : '↗', 935, y + rowH / 2); g.textAlign = 'left';
-      }
-      this.regions.push({ kind: 'item', index: i, x: 80, y, w: 880, h: rowH });
-    });
-
-    if (s.bouton) {
-      const by = Math.min(n ? top + n * (rowH + gapY) + 14 : top + 10, 924);
-      g.font = font(700, 30);
-      const bw = Math.max(320, g.measureText(s.bouton.texte).width + 100);
-      const focused = this.focus === 'button', hov = this.isHover('button', 0);
-      g.fillStyle = hov && !focused ? '#d5def6' : '#e8edfb'; rr(g, 80, by, bw, 76, 38); g.fill();
-      if (focused) { g.strokeStyle = '#fff'; g.lineWidth = 4; rr(g, 73, by - 7, bw + 14, 90, 45); g.stroke(); }
-      g.fillStyle = '#07122b'; g.textAlign = 'center'; g.fillText(s.bouton.texte, 80 + bw / 2, by + 39); g.textAlign = 'left';
-      this.regions.push({ kind: 'button', index: 0, x: 80, y: by, w: bw, h: 76 });
-    }
-
-    // --- panneau de droite : aperçu de l'élément ou visuel de la section ---
-    const el = this.focus === 'list' ? s.elements[this.item] : null;
-    const px = 1040, py = 440, pw = 800, ph = 540;
-    const ag = g.createLinearGradient(px, py, px + pw, py + ph);
-    ag.addColorStop(0, s.couleurs[0]); ag.addColorStop(1, s.couleurs[1]);
-    g.save(); g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 50; g.shadowOffsetY = 20;
-    g.fillStyle = ag; rr(g, px, py, pw, ph, 30); g.fill(); g.restore();
-    // reflet en haut du panneau
-    const sh = g.createLinearGradient(px, py, px, py + ph * 0.6);
-    sh.addColorStop(0, 'rgba(255,255,255,.18)'); sh.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = sh; rr(g, px, py, pw, ph, 30); g.fill();
-    if (el && (el.detail || el.page)) {
-      g.fillStyle = 'rgba(6,12,30,.55)'; rr(g, px, py, pw, ph, 30); g.fill();
-      drawIcon(g, s.icone, px + 70, py + 70, 1.6, 2, 'rgba(255,255,255,.85)');
-      g.fillStyle = '#fff'; g.font = font(700, 38);
-      const tl = wrap(g, el.texte, pw - 110).slice(0, 2);
-      tl.forEach((l, k) => g.fillText(l, px + 55, py + 140 + k * 48));
-      g.fillStyle = '#e4ebff'; g.font = font(400, 30);
-      const dy = py + 150 + tl.length * 48;
-      const preview = el.detail || pageParagraphs(el)[0] || '';
-      const maxLines = Math.floor((py + ph - 90 - dy) / 42);
-      clampLines(wrap(g, preview, pw - 110), maxLines).forEach((l, k) => g.fillText(l, px + 55, dy + k * 42));
-      g.fillStyle = 'rgba(255,255,255,.8)'; g.font = font(600, 24);
-      g.fillText(hasPage(el) ? '✕  Ouvrir la fiche' : '', px + 55, py + ph - 45);
-    } else {
-      drawIcon(g, s.icone, px + pw / 2, py + ph / 2 - 10, 11, 1.1, 'rgba(255,255,255,.92)');
-    }
+    g.translate(0, (1 - this.fade) * 22);
+    this.a(this.fade);
+    g.fillStyle = '#fff'; g.font = font(800, fitFont(g, s.titre, 800, 88, 1500, 52));
+    g.fillText(ellipsize(g, s.titre, 1500), MARGE, 746);
+    g.fillStyle = '#d7e3ff'; g.font = font(400, 34);
+    g.fillText(ellipsize(g, s.sousTitre, 1500), MARGE + 2, 816);
+    const hov = this.isHover('lancer', 0), bw = 236, by = 872;
+    g.fillStyle = hov ? '#d5def6' : '#e8edfb'; rr(g, MARGE, by, bw, 76, 38); g.fill();
+    g.fillStyle = '#07122b'; g.font = font(700, 30); g.textAlign = 'center';
+    g.fillText('Ouvrir', MARGE + bw / 2 - 12, by + 39); g.textAlign = 'left';
+    g.strokeStyle = '#07122b'; g.lineWidth = 4; g.lineCap = 'round'; g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(MARGE + bw - 62, by + 27); g.lineTo(MARGE + bw - 50, by + 38); g.lineTo(MARGE + bw - 62, by + 49); g.stroke();
     g.restore();
+    this.regions.push({ kind: 'lancer', index: 0, x: MARGE, y: by, w: bw, h: 76 });
 
-    this.drawFooter('✕ Ouvrir     ○ Retour     ← → Sections     ↑ ↓ Contenu');
+    this.drawFooter('✕ Ouvrir     ○ Retour au salon     ← → Choisir');
   }
 
   drawChevron(cx, cy, ch, kind) {
@@ -288,28 +293,449 @@ export class TVMenu {
     this.regions.push({ kind, index: 0, x: cx - 30, y: cy - 30, w: 60, h: 60 });
   }
 
-  /** Sous-page : texte long, image, lien externe. */
+  // ------------------------------------------------------------------
+  //  Lancement d'une section (la vignette remplit l'écran) et retour
+  // ------------------------------------------------------------------
+  drawTransition() {
+    const g = this.g, T = this.trans, p = clamp01(T.p);
+    if (T.type === 'ouvre') {
+      const s = this.sections[T.section], o = T.origine;
+      // l'écran de départ s'efface
+      const a0 = 1 - smooth(0, 0.28, p);
+      if (a0 > 0.01) { g.globalAlpha = a0; g.drawImage(this.cliche, 0, 0); }
+      // la vignette grandit jusqu'à remplir l'écran…
+      const e = ease(clamp01(p / 0.46)), aS = (1 - smooth(0.6, 0.92, p)) * smooth(0, 0.06, p);
+      const aI = 1 - smooth(0.52, 0.68, p);   // l'icône et le titre partent avant l'arrivée du contenu
+      const x = lerp(o.x, 0, e), y = lerp(o.y, 0, e), w = lerp(o.w, W, e), h = lerp(o.h, H, e);
+      g.globalAlpha = aS;
+      const tg = g.createLinearGradient(x, y, x + w, y + h);
+      tg.addColorStop(0, s.couleurs[0]); tg.addColorStop(1, s.couleurs[1]);
+      g.fillStyle = tg; rr(g, x, y, w, h, lerp(o.r, 0, e)); g.fill();
+      const lum = g.createRadialGradient(x + w / 2, y + h * 0.42, 0, x + w / 2, y + h * 0.42, Math.max(w, h) * 0.6);
+      lum.addColorStop(0, 'rgba(255,255,255,.2)'); lum.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = lum; rr(g, x, y, w, h, lerp(o.r, 0, e)); g.fill();
+      g.globalAlpha = aS * aI;
+      drawIcon(g, s.icone, x + w / 2, y + h / 2 - 96 * e, lerp(o.icone, 8.5, e), lerp(1.5, 1.2, e), '#fff');
+      // … avec le nom de la section, comme l'écran-titre d'un jeu
+      const aT = smooth(0.24, 0.46, p);
+      g.globalAlpha = aS * aI * aT; g.textAlign = 'center';
+      g.fillStyle = '#fff'; g.font = font(800, fitFont(g, s.titre, 800, 84, 1500, 52));
+      g.fillText(s.titre, W / 2, H / 2 + 104 + (1 - aT) * 22);
+      g.fillStyle = 'rgba(255,255,255,.88)'; g.font = font(400, 34);
+      g.fillText(ellipsize(g, s.sousTitre, 1500), W / 2, H / 2 + 176 + (1 - aT) * 22);
+      g.textAlign = 'left';
+      // puis l'écran de la section arrive
+      const aC = smooth(0.64, 1, p);
+      if (aC > 0.01) { g.save(); g.translate(0, (1 - aC) * 34); this.base = aC; this.a(); this.drawSection(); g.restore(); }
+    } else {
+      // retour à l'accueil : la section recule et s'efface, l'accueil revient
+      const a0 = 1 - smooth(0, 0.6, p), k = 1 - 0.05 * smooth(0, 1, p);
+      if (a0 > 0.01) {
+        g.save(); g.translate(W / 2, H / 2); g.scale(k, k); g.translate(-W / 2, -H / 2);
+        g.globalAlpha = a0; g.drawImage(this.cliche, 0, 0); g.restore();
+      }
+      const a1 = smooth(0.25, 1, p);
+      if (a1 > 0.01) { g.save(); g.translate(0, (1 - a1) * -16); this.base = a1; this.a(); this.drawHome(); g.restore(); }
+    }
+  }
+
+  /** Démarre une animation ; `fin` est appelé quand elle se termine. */
+  transition(type, opts = {}) {
+    if (this.instant) { this.dirty = true; if (opts.fin) opts.fin(); return; }
+    if (!this.cliche) { this.cliche = document.createElement('canvas'); this.cliche.width = W; this.cliche.height = H; }
+    const pg = this.cliche.getContext('2d');
+    pg.clearRect(0, 0, W, H); pg.drawImage(this.canvas, 0, 0);   // photo de l'écran qu'on quitte
+    this.trans = { type, p: 0, duree: type === 'ouvre' ? MENU.lancement : MENU.fermeture, ...opts };
+  }
+
+  // ------------------------------------------------------------------
+  //  2. SECTION : un écran par section
+  // ------------------------------------------------------------------
+  affichage(s) {
+    return AFFICHAGES.includes(s.affichage) ? s.affichage : 'cartes';
+  }
+
+  drawSection() {
+    const g = this.g, s = this.sections[this.ouverte];
+    if (!s) return;
+    g.save();
+    g.translate(0, (1 - this.fade) * 22);
+    const base = this.base; this.base = base * this.fade; this.a();
+    this.drawSectionHeader(s);
+
+    // contenu (défile si tout ne tient pas à l'écran)
+    this.cadres = []; this.coupes = new Set();
+    g.save();
+    g.beginPath(); g.rect(0, ZONE.y - 14, W, ZONE.h + 28); g.clip();
+    g.translate(0, -this.defil);
+    const hauteur = this['page_' + this.affichage(s)](s);
+    g.restore();
+    this.defilMax = Math.max(0, Math.ceil(hauteur - ZONE.h));
+    if (this.defilCible > this.defilMax) this.defilCible = this.defilMax;
+    if (this.suivre) {   // garde l'élément focalisé à l'écran
+      this.suivre = false;
+      const c = this.focus === 'elements' ? this.cadres[this.item] : null;
+      if (c) {
+        const haut = c.y - ZONE.y, bas = c.y + c.h - ZONE.y;
+        if (haut < this.defilCible) this.defilCible = Math.max(0, haut - 12);
+        else if (bas > this.defilCible + ZONE.h) this.defilCible = Math.min(this.defilMax, bas + 12 - ZONE.h);
+      }
+    }
+    if (this.defilMax > 0) {   // barre de défilement
+      const bx = W - 46, th = ZONE.h * ZONE.h / (ZONE.h + this.defilMax);
+      this.a(1);
+      g.fillStyle = 'rgba(255,255,255,.15)'; rr(g, bx, ZONE.y, 6, ZONE.h, 3); g.fill();
+      g.fillStyle = '#fff'; rr(g, bx, ZONE.y + (ZONE.h - th) * clamp01(this.defil / this.defilMax), 6, th, 3); g.fill();
+    }
+    this.base = base;
+    g.restore();
+    this.drawFooter((this.defilMax > 0 ? '↑ ↓ Défiler     ' : '') + '✕ Ouvrir     ○ Accueil     ← → ↑ ↓ Se déplacer');
+  }
+
+  /** En-tête d'une section : retour à l'accueil, pastille, titre, bouton de la section. */
+  drawSectionHeader(s) {
+    const g = this.g;
+    // retour à l'accueil
+    const hov = this.isHover('accueil', 0);
+    g.fillStyle = hov ? 'rgba(255,255,255,.3)' : 'rgba(10,20,50,.5)';
+    g.beginPath(); g.arc(110, 205, 31, 0, 7); g.fill();
+    g.strokeStyle = `rgba(255,255,255,${hov ? .75 : .3})`; g.lineWidth = 2; g.stroke();
+    g.strokeStyle = '#fff'; g.lineWidth = 4; g.lineCap = 'round'; g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(116, 191); g.lineTo(102, 205); g.lineTo(116, 219); g.stroke();
+    this.regions.push({ kind: 'accueil', index: 0, x: 72, y: 167, w: 76, h: 76 });
+    // pastille de la section
+    const bx = 168, by = 157, bs = 96;
+    const pg = g.createLinearGradient(bx, by, bx + bs, by + bs);
+    pg.addColorStop(0, s.couleurs[0]); pg.addColorStop(1, s.couleurs[1]);
+    g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 30; g.shadowOffsetY = 10;
+    g.fillStyle = pg; rr(g, bx, by, bs, bs, 24); g.fill(); g.restore();
+    drawIcon(g, s.icone, bx + bs / 2, by + bs / 2, 2.1, 1.7, '#fff');
+    // bouton de la section (en haut à droite)
+    let droite = W - MARGE;
+    this.cadreBouton = null;
+    if (s.bouton) {
+      g.font = font(700, 28);
+      const w = Math.max(250, g.measureText(s.bouton.texte).width + 96), x = W - MARGE - w, y = 169;
+      const focused = this.focus === 'bouton', hb = this.isHover('bouton', 0);
+      g.fillStyle = hb && !focused ? '#d5def6' : '#e8edfb'; rr(g, x, y, w, 72, 36); g.fill();
+      if (focused) { g.strokeStyle = '#fff'; g.lineWidth = 4; rr(g, x - 7, y - 7, w + 14, 86, 43); g.stroke(); }
+      g.fillStyle = '#07122b'; g.textAlign = 'center'; g.fillText(s.bouton.texte, x + w / 2, y + 37); g.textAlign = 'left';
+      this.regions.push({ kind: 'bouton', index: 0, x, y, w, h: 72 });
+      this.cadreBouton = { x, y, w, h: 72, r: 36, icone: 1.2 };
+      droite = x - 44;
+    }
+    // titre et sous-titre
+    const maxW = droite - 296;
+    g.fillStyle = '#fff'; g.font = font(800, fitFont(g, s.titre, 800, 62, maxW, 40));
+    g.fillText(ellipsize(g, s.titre, maxW), 294, 188);
+    g.fillStyle = '#d7e3ff'; g.font = font(400, 30);
+    g.fillText(ellipsize(g, s.sousTitre, maxW), 296, 243);
+  }
+
+  /** Enregistre l'emplacement d'un élément (clic, survol, défilement). Coordonnées du contenu. */
+  zoneItem(i, x, y, w, h) {
+    this.cadres[i] = { x, y, w, h };
+    const y0 = Math.max(y - this.defil, ZONE.y - 10), y1 = Math.min(y + h - this.defil, ZONE.y + ZONE.h + 10);
+    if (y1 > y0) this.regions.push({ kind: 'item', index: i, x, y: y0, w, h: y1 - y0 });
+  }
+
+  aLeFocus(i) { return this.focus === 'elements' && this.item === i && !this.detail; }
+
+  /** Ce que fait Entrée sur un élément : 'fiche', 'lien', 'suite' (texte coupé) ou null. */
+  actionDe(el, i) {
+    if (el.page) return 'fiche';
+    if (elementLink(el)) return 'lien';
+    return this.coupes.has(i) ? 'suite' : null;
+  }
+
+  /** Couleur claire tirée de celle de la section (dates, petits accents). */
+  teinte(s) {
+    if (!this.teintes.has(s.id)) this.teintes.set(s.id, '#' + new THREE.Color(s.couleurs[0]).lerp(new THREE.Color('#ffffff'), 0.5).getHexString());
+    return this.teintes.get(s.id);
+  }
+
+  /** Fond d'une carte (verre sombre ; anneau blanc quand elle a le focus). */
+  fondCarte(x, y, w, h, focus) {
+    const g = this.g;
+    if (focus) {
+      g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 36; g.shadowOffsetY = 12;
+      g.fillStyle = 'rgba(255,255,255,.15)'; rr(g, x, y, w, h, 24); g.fill(); g.restore();
+      g.strokeStyle = '#fff'; g.lineWidth = 4; rr(g, x - 6, y - 6, w + 12, h + 12, 30); g.stroke();
+    } else {
+      g.fillStyle = 'rgba(10,20,50,.4)'; rr(g, x, y, w, h, 24); g.fill();
+      g.strokeStyle = 'rgba(255,255,255,.11)'; g.lineWidth = 1.5; g.stroke();
+    }
+  }
+
+  /** Surlignage d'une ligne sans cadre (visible seulement quand elle a le focus). */
+  fondLigne(x, y, w, h, focus) {
+    if (!focus) return;
+    const g = this.g;
+    g.fillStyle = 'rgba(255,255,255,.1)'; rr(g, x, y, w, h, 20); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 3; g.stroke();
+  }
+
+  // ---------- "profil" : carte d'identité à gauche, points clés à droite ----------
+  page_profil(s) {
+    const g = this.g, P = this.profil, n = s.elements.length;
+    this.cols = 1;
+    const x0 = ZONE.x, y0 = ZONE.y, cw = 520, ch = ZONE.h, cx = x0 + cw / 2;
+    g.fillStyle = 'rgba(10,20,50,.4)'; rr(g, x0, y0, cw, ch, 28); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = 1.5; g.stroke();
+    // photo ou initiales
+    const R = 112, py = y0 + 178;
+    g.save(); g.beginPath(); g.arc(cx, py, R, 0, 7); g.closePath();
+    if (this.portrait && this.portrait.ok) {
+      g.clip();
+      const im = this.portrait.el, k = Math.max(2 * R / im.width, 2 * R / im.height);
+      g.drawImage(im, cx - im.width * k / 2, py - im.height * k / 2, im.width * k, im.height * k);
+    } else {
+      const pg = g.createLinearGradient(cx - R, py - R, cx + R, py + R);
+      pg.addColorStop(0, s.couleurs[0]); pg.addColorStop(1, s.couleurs[1]);
+      g.fillStyle = pg; g.fill();
+      g.fillStyle = '#fff'; g.font = font(800, 82); g.textAlign = 'center'; g.fillText(initials(P.nom), cx, py + 5);
+    }
+    g.restore();
+    g.strokeStyle = 'rgba(255,255,255,.4)'; g.lineWidth = 3; g.beginPath(); g.arc(cx, py, R + 10, 0, 7); g.stroke();
+    g.textAlign = 'center';
+    let y = y0 + 346;
+    // ce que je recherche (pastille verte)
+    if (P.recherche) {
+      g.font = font(600, 25);
+      const lignes = clampLines(wrap(g, P.recherche, cw - 120), 4);
+      const bw = Math.min(cw - 50, Math.max(...lignes.map(l => g.measureText(l).width)) + 64), bh = lignes.length * 34 + 32;
+      g.fillStyle = 'rgba(42,212,154,.16)'; rr(g, cx - bw / 2, y, bw, bh, Math.min(28, bh / 2)); g.fill();
+      g.strokeStyle = 'rgba(42,212,154,.5)'; g.lineWidth = 1.5; g.stroke();
+      g.fillStyle = '#b8f5df';
+      lignes.forEach((l, k) => g.fillText(l, cx, y + 34 + k * 34));
+    }
+    // lieu
+    const lieu = [P.localisation, P.permis].filter(Boolean).join(' · ');
+    if (lieu) {
+      g.fillStyle = 'rgba(215,227,255,.85)'; g.font = font(400, 24);
+      const lignes = clampLines(wrap(g, lieu, cw - 70), 2);
+      lignes.forEach((l, k) => g.fillText(l, cx, y0 + ch - 50 - (lignes.length - 1 - k) * 33));
+    }
+    g.textAlign = 'left';
+
+    // points clés : des lignes séparées par un filet (pas de cadres)
+    const x = x0 + cw + 44, w = ZONE.x + ZONE.w - x, accent = this.teinte(s);
+    const M = s.elements.map(el => {
+      g.font = font(700, 32); const t = clampLines(wrap(g, el.texte, w - 120), 2);
+      g.font = font(400, 26); const d = clampLines(wrap(g, el.detail || '', w - 120), 3);
+      return { t, d, h: t.length * 44 + (d.length ? 8 + d.length * 37 : 0) };
+    });
+    const naturel = M.reduce((a, m) => a + m.h + 52, 0);
+    const marge = n ? Math.max(0, Math.min(46, (ZONE.h - naturel) / n)) : 0;
+    y = ZONE.y;
+    M.forEach((m, i) => {
+      const el = s.elements[i], hh = m.h + 52 + marge, focus = this.aLeFocus(i), action = this.actionDe(el, i);
+      this.fondLigne(x, y + 4, w, hh - 8, focus);
+      if (i > 0 && !focus && !this.aLeFocus(i - 1)) { g.fillStyle = 'rgba(255,255,255,.13)'; g.fillRect(x + 30, y - 1, w - 60, 2); }
+      let ty = y + (hh - m.h) / 2;
+      g.fillStyle = accent; g.beginPath(); g.arc(x + 40, ty + 22, 7, 0, 7); g.fill();
+      g.fillStyle = '#fff'; g.font = font(700, 32);
+      for (const l of m.t) { g.fillText(l, x + 68, ty + 22); ty += 44; }
+      if (m.d.length) {
+        ty += 8; g.fillStyle = '#dbe5ff'; g.font = font(400, 26);
+        for (const l of m.d) { g.fillText(l, x + 68, ty + 18); ty += 37; }
+      }
+      if (action) { g.fillStyle = 'rgba(255,255,255,.75)'; g.font = font(600, 34); g.textAlign = 'right'; g.fillText(action === 'lien' ? '↗' : '›', x + w - 30, y + hh / 2); g.textAlign = 'left'; }
+      this.zoneItem(i, x, y, w, hh);
+      y += hh;
+    });
+    return Math.max(ch, y - ZONE.y);
+  }
+
+  // ---------- "cartes" : grandes cartes (titre, texte, ce qu'ouvre Entrée) ----------
+  page_cartes(s) {
+    const g = this.g, n = s.elements.length, accent = this.teinte(s);
+    const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3, rows = Math.ceil(n / cols), gap = 28;
+    const w = (ZONE.w - gap * (cols - 1)) / cols, vis = Math.max(1, Math.min(rows, 2));
+    const h = Math.min(400, (ZONE.h - gap * (vis - 1)) / vis);
+    this.cols = cols;
+    s.elements.forEach((el, i) => {
+      const x = ZONE.x + (i % cols) * (w + gap), y = ZONE.y + Math.floor(i / cols) * (h + gap);
+      this.fondCarte(x, y, w, h, this.aLeFocus(i));
+      g.fillStyle = accent; rr(g, x + 36, y + 42, 6, 40, 3); g.fill();
+      g.fillStyle = '#fff'; g.font = font(700, 36);
+      const tl = clampLines(wrap(g, el.texte, w - 116), 2);
+      tl.forEach((l, k) => g.fillText(l, x + 60, y + 62 + k * 46));
+      const haut = y + 39 + tl.length * 46 + 16;
+      g.font = font(400, 27);
+      const lignes = wrap(g, el.detail || pageParagraphs(el)[0] || '', w - 92);
+      const place = pied => Math.max(1, Math.floor((y + h - pied - haut) / 39));
+      let max = place(30);
+      if (el.page || elementLink(el) || lignes.length > max) {   // il faut la place d'une ligne « Ouvrir »
+        max = place(72);
+        if (lignes.length > max) this.coupes.add(i);
+      }
+      g.fillStyle = '#dbe5ff';
+      clampLines(lignes, max).forEach((l, k) => g.fillText(l, x + 46, haut + 20 + k * 39));
+      const action = this.actionDe(el, i);
+      if (action) {
+        g.fillStyle = this.aLeFocus(i) ? '#fff' : accent; g.font = font(600, 25);
+        g.fillText({ fiche: 'Ouvrir la fiche  ›', lien: 'Ouvrir le lien  ↗', suite: 'Lire la suite  ›' }[action], x + 46, y + h - 42);
+      }
+      this.zoneItem(i, x, y, w, h);
+    });
+    return rows * h + (rows - 1) * gap;
+  }
+
+  // ---------- "etiquettes" : un titre et ses étiquettes (le détail est découpé aux « · ») ----------
+  page_etiquettes(s) {
+    const g = this.g, n = s.elements.length, accent = this.teinte(s);
+    const cols = n <= 2 ? Math.max(1, n) : n <= 4 ? 2 : 3, rows = Math.ceil(n / cols), gapX = 36, gapY = 22;
+    const w = (ZONE.w - gapX * (cols - 1)) / cols, vis = Math.max(1, Math.min(rows, 2));
+    const h = Math.min(400, (ZONE.h - gapY * (vis - 1)) / vis);
+    this.cols = cols;
+    s.elements.forEach((el, i) => {
+      const x = ZONE.x + (i % cols) * (w + gapX), y = ZONE.y + Math.floor(i / cols) * (h + gapY);
+      this.fondLigne(x, y, w, h, this.aLeFocus(i));
+      g.fillStyle = '#fff'; g.font = font(700, 31);
+      g.fillText(ellipsize(g, el.texte, w - 56), x + 28, y + 48);
+      g.fillStyle = accent; rr(g, x + 28, y + 78, 54, 5, 2.5); g.fill();
+      const mots = String(el.detail || '').split(/\s+·\s+/).filter(Boolean);
+      if (mots.length <= 1) {   // pas de liste : un simple texte
+        g.fillStyle = '#dbe5ff'; g.font = font(400, 25);
+        const lignes = wrap(g, el.detail || '', w - 56), max = Math.max(1, Math.floor((h - 120) / 36));
+        if (lignes.length > max) this.coupes.add(i);
+        clampLines(lignes, max).forEach((l, k) => g.fillText(l, x + 28, y + 128 + k * 36));
+      } else {
+        g.font = font(500, 23);
+        const ch = 46, x1 = x + w - 28;
+        let cx = x + 28, cy = y + 108, restants = 0;
+        for (let k = 0; k < mots.length; k++) {
+          const cw = Math.min(g.measureText(mots[k]).width + 38, w - 56);
+          if (cx + cw > x1 && cx > x + 28) { cx = x + 28; cy += ch + 10; }
+          if (cy + ch > y + h - 14) { restants = mots.length - k; break; }
+          g.fillStyle = 'rgba(255,255,255,.1)'; rr(g, cx, cy, cw, ch, 23); g.fill();
+          g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = 1.5; g.stroke();
+          g.fillStyle = '#f2f5ff'; g.fillText(ellipsize(g, mots[k], cw - 34), cx + 19, cy + ch / 2 + 1);
+          cx += cw + 10;
+        }
+        if (restants) this.coupes.add(i);
+      }
+      const action = this.actionDe(el, i);
+      if (action) { g.fillStyle = 'rgba(255,255,255,.75)'; g.font = font(600, 30); g.textAlign = 'right'; g.fillText(action === 'lien' ? '↗' : '›', x + w - 26, y + 48); g.textAlign = 'left'; }
+      this.zoneItem(i, x, y, w, h);
+    });
+    return rows * h + (rows - 1) * gapY;
+  }
+
+  // ---------- "frise" : frise chronologique (la date est la fin du texte, après le dernier « · ») ----------
+  page_frise(s) {
+    const g = this.g, n = s.elements.length, accent = this.teinte(s);
+    this.cols = 1;
+    const xLigne = ZONE.x + 330, xTexte = xLigne + 58, x1 = ZONE.x + ZONE.w, wTexte = x1 - xTexte - 40;
+    // on resserre un peu la mise en page si tout ne tient pas à l'écran
+    let M = [], total = 0, ecart = 10;
+    for (const k of [1, 0.93, 0.86]) {
+      const fT = Math.round(32 * k), fD = Math.round(25 * k), lh = Math.round(36 * k), pad = Math.round(22 * k);
+      ecart = Math.round(10 * k);
+      M = s.elements.map(el => {
+        g.font = font(400, fD);
+        const lignes = wrap(g, el.detail || '', wTexte);
+        return { ...decouper(el.texte), lignes, fT, fD, lh, pad, hT: fT + 14, h: pad * 2 + fT + 14 + (lignes.length ? 6 + lignes.length * lh : 0) };
+      });
+      total = M.reduce((a, m) => a + m.h, 0) + Math.max(0, n - 1) * ecart;
+      if (total <= ZONE.h) break;
+    }
+    if (n > 1 && total < ZONE.h) { const plus = Math.min(26, (ZONE.h - total) / (n - 1)); ecart += plus; total += plus * (n - 1); }   // on aère s'il reste de la place
+    // trait vertical, du premier au dernier point
+    let y = ZONE.y;
+    const ys = M.map(m => { const c = y + m.pad + m.hT / 2; y += m.h + ecart; return c; });
+    if (n > 1) { g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = 3; g.beginPath(); g.moveTo(xLigne, ys[0]); g.lineTo(xLigne, ys[n - 1]); g.stroke(); }
+    y = ZONE.y;
+    M.forEach((m, i) => {
+      const el = s.elements[i], focus = this.aLeFocus(i), cy = ys[i], action = this.actionDe(el, i);
+      this.fondLigne(xTexte - 30, y, x1 - xTexte + 30, m.h, focus);
+      // date
+      g.textAlign = 'right'; g.fillStyle = focus ? '#fff' : accent; g.font = font(600, Math.round(m.fT * 0.82));
+      g.fillText(ellipsize(g, m.date, 290), xLigne - 32, cy + 1); g.textAlign = 'left';
+      // point sur la frise
+      g.fillStyle = '#0b1a3c'; g.beginPath(); g.arc(xLigne, cy, 16, 0, 7); g.fill();
+      g.strokeStyle = focus ? '#fff' : 'rgba(255,255,255,.4)'; g.lineWidth = 2; g.stroke();
+      g.fillStyle = focus ? '#fff' : accent; g.beginPath(); g.arc(xLigne, cy, 8, 0, 7); g.fill();
+      // intitulé : le début en gras, la suite (entreprise, école…) plus légère
+      const place = wTexte - (action ? 50 : 0);
+      g.fillStyle = '#fff'; g.font = font(700, m.fT);
+      const t = ellipsize(g, m.titre, place), tw = g.measureText(t).width;
+      g.fillText(t, xTexte, cy + 1);
+      if (m.suite && tw < place - 80) {
+        g.fillStyle = accent; g.font = font(500, m.fT);
+        g.fillText(ellipsize(g, '  ·  ' + m.suite, place - tw), xTexte + tw, cy + 1);
+      }
+      if (action) { g.fillStyle = 'rgba(255,255,255,.75)'; g.font = font(600, m.fT); g.textAlign = 'right'; g.fillText(action === 'lien' ? '↗' : '›', x1 - 26, cy); g.textAlign = 'left'; }
+      // texte
+      g.fillStyle = '#dbe5ff'; g.font = font(400, m.fD);
+      m.lignes.forEach((l, k) => g.fillText(l, xTexte, y + m.pad + m.hT + 6 + m.lh / 2 + k * m.lh));
+      this.zoneItem(i, ZONE.x, y, ZONE.w, m.h);
+      y += m.h + ecart;
+    });
+    return total;
+  }
+
+  // ---------- "contact" : de grandes touches (icône, texte, ce qu'ouvre Entrée) ----------
+  page_contact(s) {
+    const g = this.g, n = s.elements.length;
+    const cols = Math.max(1, Math.min(n, 4)), rows = Math.ceil(n / cols), gap = 28;
+    const w = (ZONE.w - gap * (cols - 1)) / cols, vis = Math.max(1, Math.min(rows, 2));
+    const h = Math.min(430, (ZONE.h - gap * (vis - 1)) / vis);
+    const haut = rows * h + (rows - 1) * gap, y0 = ZONE.y + Math.max(0, (ZONE.h - haut) * 0.4);
+    this.cols = cols;
+    s.elements.forEach((el, i) => {
+      const x = ZONE.x + (i % cols) * (w + gap), y = y0 + Math.floor(i / cols) * (h + gap);
+      const lien = elementLink(el), action = this.actionDe(el, i), cx = x + w / 2, cy = y + h * 0.3, R = Math.min(64, h * 0.17);
+      this.fondCarte(x, y, w, h, this.aLeFocus(i));
+      // pastille : dégradé de la section si la touche ouvre quelque chose, verre sinon
+      g.beginPath(); g.arc(cx, cy, R, 0, 7);
+      if (action) {
+        const pg = g.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
+        pg.addColorStop(0, s.couleurs[0]); pg.addColorStop(1, s.couleurs[1]);
+        g.fillStyle = pg; g.fill();
+      } else { g.fillStyle = 'rgba(255,255,255,.1)'; g.fill(); g.strokeStyle = 'rgba(255,255,255,.25)'; g.lineWidth = 2; g.stroke(); }
+      drawIcon(g, el.icone || iconeDuLien(lien), cx, cy, R / 23, 1.7, '#fff');
+      // texte (réduit s'il est long : adresse email, lien…)
+      const f = fitWrap(g, el.texte, 700, 30, 20, w - 52, 3);
+      g.fillStyle = '#fff'; g.font = font(700, f.size); g.textAlign = 'center';
+      f.lines.forEach((l, k) => g.fillText(l, cx, y + h * 0.57 + k * (f.size + 10)));
+      const note = el.detail || (action ? libelleDuLien(lien) : '');
+      if (note) {
+        g.fillStyle = action ? 'rgba(255,255,255,.85)' : 'rgba(215,227,255,.7)'; g.font = font(action ? 600 : 400, 23);
+        g.fillText(ellipsize(g, note + (action === 'lien' ? '  ↗' : action ? '  ›' : ''), w - 50), cx, y + h - 48);
+      }
+      g.textAlign = 'left';
+      this.zoneItem(i, x, y, w, h);
+    });
+    return (y0 - ZONE.y) + haut;
+  }
+
+  // ------------------------------------------------------------------
+  //  3. FICHE : texte long, image, lien externe
+  // ------------------------------------------------------------------
   drawDetail() {
     const g = this.g, d = this.detail, el = d.el, s = d.section;
     g.save();
-    g.globalAlpha = this.fade;
+    this.a(this.fade);
     g.translate(0, (1 - this.fade) * 26);
     // voile pour la lisibilité
     g.fillStyle = 'rgba(4,10,28,.35)'; g.fillRect(0, 120, W, H - 120);
-    // fil d'Ariane
+    // fil d'Ariane (un clic dessus revient à la section)
     g.font = font(600, 26);
     const bw = g.measureText(s.label).width + 90;
-    const pg = g.createLinearGradient(80, 140, 80 + bw, 190);
+    const pg = g.createLinearGradient(MARGE, 140, MARGE + bw, 190);
     pg.addColorStop(0, s.couleurs[0]); pg.addColorStop(1, s.couleurs[1]);
-    g.fillStyle = pg; rr(g, 80, 140, bw, 52, 26); g.fill();
+    g.fillStyle = pg; rr(g, MARGE, 140, bw, 52, 26); g.fill();
     drawIcon(g, s.icone, 112, 166, 1.05, 2.2, '#fff');
     g.fillStyle = '#fff'; g.fillText(s.label, 140, 167);
+    this.regions.push({ kind: 'dback', index: 1, x: MARGE, y: 140, w: bw, h: 52 });
 
     // titre
     const title = (el.page && el.page.titre) || el.texte;
     g.font = font(800, 60);
-    const tl = clampLines(wrap(g, title, 1760), 2);
-    tl.forEach((l, k) => g.fillText(l, 80, 262 + k * 72));
+    const tl = clampLines(wrap(g, title, ZONE.w), 2);
+    tl.forEach((l, k) => g.fillText(l, MARGE, 262 + k * 72));
     const bodyTop = 262 + tl.length * 72 + 10;
 
     // image (optionnelle)
@@ -345,11 +771,11 @@ export class TVMenu {
     let y = bodyTop + 26 - d.scroll;
     for (const l of lines) {
       if (l.spacer) { y += l.spacer; continue; }
-      g.font = l.f; g.fillStyle = l.c; g.fillText(l.t, 80, y); y += l.lh;
+      g.font = l.f; g.fillStyle = l.c; g.fillText(l.t, MARGE, y); y += l.lh;
     }
     g.restore();
     if (d.maxScroll > 0) { // barre de défilement
-      const bx = 80 + bodyW + 30, th = viewH * viewH / total;
+      const bx = MARGE + bodyW + 30, th = viewH * viewH / total;
       g.fillStyle = 'rgba(255,255,255,.15)'; rr(g, bx, bodyTop, 6, viewH, 3); g.fill();
       g.fillStyle = '#fff'; rr(g, bx, bodyTop + (viewH - th) * d.scroll / d.maxScroll, 6, th, 3); g.fill();
     }
@@ -359,7 +785,7 @@ export class TVMenu {
     d.buttons = [];
     if (link) d.buttons.push({ kind: 'dlink', label: link.texte + '  ↗', url: link.url });
     d.buttons.push({ kind: 'dback', label: '←  Retour' });
-    let bx = 80;
+    let bx = MARGE;
     d.buttons.forEach((b, i) => {
       g.font = font(700, 30);
       const w = Math.max(260, g.measureText(b.label).width + 90), by = 940;
@@ -392,31 +818,52 @@ export class TVMenu {
   // ------------------------------------------------------------------
   handleKey(key) {
     if (!this.sections.length) return key === 'Escape' || key === 'Backspace' ? 'exit' : false;
+    if (this.trans) return TOUCHES.includes(key);   // on attend la fin de l'animation
     if (this.detail) return this.keyDetail(key);
-    const s = this.section, n = s.elements.length, hasBtn = !!s.bouton;
+    if (this.vue === 'section') return this.keySection(key);
     switch (key) {
       case 'ArrowRight': this.moveSection(1); return true;
       case 'ArrowLeft': this.moveSection(-1); return true;
+      case 'Enter': case ' ': this.lancer(); return true;
+      case 'ArrowDown': case 'ArrowUp': this.onSound('limit'); return true;
+      case 'Home': this.select(0); return true;
+      case 'End': this.select(this.sections.length - 1); return true;
+      case 'Escape': case 'Backspace': return 'exit';
+    }
+    return false;
+  }
+
+  keySection(key) {
+    const s = this.sections[this.ouverte], n = s.elements.length, cols = Math.max(1, this.cols);
+    const surElements = this.focus === 'elements';
+    switch (key) {
+      case 'ArrowRight':
+        if (surElements && this.item % cols < cols - 1 && this.item + 1 < n) this.setFocus('elements', this.item + 1);
+        else this.onSound('limit');
+        return true;
+      case 'ArrowLeft':
+        if (surElements && this.item % cols > 0) this.setFocus('elements', this.item - 1);
+        else this.onSound('limit');
+        return true;
       case 'ArrowDown':
-        if (this.focus === 'tiles') { if (n) this.setFocus('list', 0); else if (hasBtn) this.setFocus('button'); }
-        else if (this.focus === 'list') { if (this.item < n - 1) this.setFocus('list', this.item + 1); else if (hasBtn) this.setFocus('button'); else this.onSound('limit'); }
+        if (!surElements) { if (n) this.setFocus('elements', Math.min(this.item, n - 1)); else this.onSound('limit'); }
+        else if (this.item + cols < n) this.setFocus('elements', this.item + cols);
+        else if (Math.floor((n - 1) / cols) > Math.floor(this.item / cols)) this.setFocus('elements', n - 1);
+        else if (this.defilCible < this.defilMax - 1) { this.defilCible = Math.min(this.defilMax, this.defilCible + 160); this.onSound('focus'); }
         else this.onSound('limit');
         return true;
       case 'ArrowUp':
-        if (this.focus === 'button') { if (n) this.setFocus('list', n - 1); else this.setFocus('tiles'); }
-        else if (this.focus === 'list') { if (this.item > 0) this.setFocus('list', this.item - 1); else this.setFocus('tiles'); }
+        if (surElements && this.item - cols >= 0) this.setFocus('elements', this.item - cols);
+        else if (surElements && s.bouton) this.setFocus('bouton');
+        else if (this.defilCible > 1) { this.defilCible = 0; this.onSound('focus'); }
         else this.onSound('limit');
         return true;
       case 'Enter': case ' ':
-        if (this.focus === 'tiles') return this.handleKey('ArrowDown');
-        if (this.focus === 'list') this.activateItem(this.item);
-        else if (this.focus === 'button') this.activateButton();
+        if (surElements) this.activateItem(this.item); else this.activateButton();
         return true;
-      case 'Home': this.select(0); return true;
-      case 'End': this.select(this.sections.length - 1); return true;
-      case 'Escape': case 'Backspace':
-        if (this.focus !== 'tiles') { this.setFocus('tiles'); this.onSound('back'); return true; }
-        return 'exit';
+      case 'Home': if (n) this.setFocus('elements', 0); return true;
+      case 'End': if (n) this.setFocus('elements', n - 1); return true;
+      case 'Escape': case 'Backspace': this.fermerSection(); return true;
     }
     return false;
   }
@@ -448,80 +895,127 @@ export class TVMenu {
 
   /** Survol : retourne true si la zone est cliquable. */
   hoverAt(uv) {
-    const r = uv ? this.regionAt(uv) : null;
+    const r = uv && !this.trans ? this.regionAt(uv) : null;
     const key = r ? r.kind + ':' + r.index : null;
     if (key !== this.hover) { this.hover = key; this.dirty = true; }
     if (!r) return false;
-    if (r.kind === 'item') { const el = this.section.elements[r.index]; return hasPage(el) || !!elementLink(el); }
+    if (r.kind === 'item') {   // dans une section, le focus suit la souris
+      if (this.focus !== 'elements' || this.item !== r.index) { this.focus = 'elements'; this.item = r.index; this.dirty = true; }
+      return !!this.actionDe(this.sections[this.ouverte].elements[r.index], r.index);
+    }
     return true;
   }
 
   clickAt(uv) {
+    if (this.trans) return;
     const r = this.regionAt(uv);
     if (!r) return;
     switch (r.kind) {
-      case 'tile': if (r.index === this.sel) this.handleKey('ArrowDown'); else this.select(r.index); break;
+      case 'tile': this.lancer(r.index); break;
+      case 'lancer': this.lancer(); break;
       case 'prev': this.moveSection(-1); break;
       case 'next': this.moveSection(1); break;
-      case 'item': this.setFocus('list', r.index, true); this.activateItem(r.index); break;
-      case 'button': this.setFocus('button', this.item, true); this.activateButton(); break;
+      case 'accueil': this.fermerSection(); break;
+      case 'item': this.focus = 'elements'; this.item = r.index; this.dirty = true; this.activateItem(r.index, true); break;
+      case 'bouton': this.focus = 'bouton'; this.dirty = true; this.activateButton(); break;
       case 'dlink': case 'dback': this.activateDetailButton(this.detail.buttons.find(b => b.kind === r.kind)); break;
     }
   }
 
   wheel(dy) {
-    if (!this.detail) return;
-    this.detail.scroll += dy; this.dirty = true;
+    if (this.trans) return;
+    if (this.detail) { this.detail.scroll += dy; this.dirty = true; }
+    else if (this.vue === 'section' && this.defilMax > 0) this.defilCible = Math.min(this.defilMax, Math.max(0, this.defilCible + dy));
   }
 
   // ------------------------------------------------------------------
   //  Actions
   // ------------------------------------------------------------------
-  select(i) {
+  /** Sélectionne une vignette de l'accueil. */
+  select(i, silent = false) {
+    const N = this.sections.length;
+    if (!N) return;
+    if (this.vue === 'section') { this.annoncerSection(); return; }
     const prev = this.sel;
-    this.sel = (i + this.sections.length) % this.sections.length;
-    this.focus = 'tiles'; this.item = 0;
-    if (prev !== this.sel) { this.fade = 0; this.onSound('move'); this.setSectionColors(); }
+    this.sel = ((i % N) + N) % N;
+    if (prev !== this.sel) { this.fade = 0; if (!silent) this.onSound('move'); this.setSectionColors(); }
     this.dirty = true;
-    const s = this.section, n = s.elements.length;
-    this.onAnnounce(`${s.label} (${this.sel + 1} sur ${this.sections.length}). ${s.titre}. ${s.sousTitre}. ${n} élément${n > 1 ? 's' : ''}. Flèche bas pour lire.`);
+    const s = this.section;
+    this.onAnnounce(`${s.label} (${this.sel + 1} sur ${N}). ${s.titre}. ${s.sousTitre}. Entrée pour ouvrir.`);
   }
 
   moveSection(d) { this.select(this.sel + d); }
 
+  /** Lance une section : la vignette (ou le bouton d'où l'on vient) grandit et remplit l'écran. */
+  lancer(i = this.sel, origine = null) {
+    const s = this.sections[i];
+    if (!s || this.trans) return;
+    const o = origine || this.cadresVignettes[i] || { x: W / 2 - 150, y: H / 2 - 150, w: 300, h: 300, r: 26, icone: 5 };
+    this.transition('ouvre', { section: i, origine: o, fin: () => { this.dirty = true; this.annoncerSection(); } });
+    this.sel = i; this.ouverte = i; this.vue = 'section';
+    this.item = 0; this.focus = s.elements.length ? 'elements' : 'bouton';
+    this.detail = null; this.hover = null; this.fade = 1;
+    this.defil = this.defilCible = 0; this.suivre = false;
+    this.setSectionColors();
+    this.onSound('launch');
+    this.dirty = true;
+  }
+
+  /** Retour à l'accueil. */
+  fermerSection() {
+    if (this.vue !== 'section' || this.trans) return;
+    const s = this.section;
+    this.transition('ferme', { fin: () => { this.dirty = true; } });
+    this.vue = 'accueil'; this.detail = null; this.hover = null; this.focus = 'elements'; this.fade = 1;
+    this.onSound('back');
+    this.dirty = true;
+    this.onAnnounce(`Accueil. ${s.label} (${this.sel + 1} sur ${this.sections.length}). Flèches gauche et droite pour choisir, Entrée pour ouvrir.`);
+  }
+
+  /** Ouvre directement une section (bouton « Me contacter », « Voir mes projets »…). */
   goToSection(id) {
     const i = this.sections.findIndex(s => s.id === id);
-    if (i >= 0) { this.select(i); this.onSound('open'); }
+    if (i < 0 || (this.vue === 'section' && i === this.ouverte)) return;
+    this.lancer(i, this.vue === 'section' ? this.cadreBouton : null);
+  }
+
+  annoncerSection() {
+    const s = this.sections[this.ouverte], n = s.elements.length;
+    this.onAnnounce(`${s.label}. ${s.titre}. ${s.sousTitre}. ${n} élément${n > 1 ? 's' : ''}. Flèches pour lire, Échap pour revenir à l'accueil.`);
   }
 
   setFocus(focus, item = this.item, silent = false) {
     this.focus = focus; this.item = item;
-    this.dirty = true;
+    this.suivre = true; this.dirty = true;
+    if (focus === 'bouton') this.defilCible = 0;
     if (!silent) this.onSound('focus');
-    const s = this.section;
-    if (focus === 'list') {
+    const s = this.sections[this.ouverte];
+    if (focus === 'elements') {
       const el = s.elements[item];
-      this.onAnnounce(`${el.texte}. ${el.detail || ''} ${hasPage(el) ? 'Entrée pour ouvrir la fiche.' : elementLink(el) ? 'Entrée pour ouvrir le lien.' : ''}`);
-    } else if (focus === 'button') this.onAnnounce(`Bouton : ${s.bouton.texte}`);
-    else this.onAnnounce(`Section ${s.label}`);
+      if (!el) return;
+      const action = this.actionDe(el, item);
+      this.onAnnounce(`${el.texte}. ${el.detail || ''} ${action === 'lien' ? 'Entrée pour ouvrir le lien.' : action ? 'Entrée pour ouvrir la fiche.' : ''}`);
+    } else if (s.bouton) this.onAnnounce(`Bouton : ${s.bouton.texte}`);
   }
 
-  activateItem(i) {
-    const el = this.section.elements[i];
+  activateItem(i, silent = false) {
+    const el = this.sections[this.ouverte].elements[i];
     if (!el) return;
-    if (hasPage(el)) this.openDetail(el);
-    else { const l = elementLink(el); if (l) { this.onSound('open'); this.onAction({ type: 'url', url: l.url }); } else this.onSound('limit'); }
+    const action = this.actionDe(el, i);
+    if (action === 'lien') { this.onSound('open'); this.onAction({ type: 'url', url: elementLink(el).url }); }
+    else if (action) this.openDetail(el);
+    else if (!silent) this.onSound('limit');
   }
 
   activateButton() {
-    const b = this.section.bouton;
+    const b = this.sections[this.ouverte].bouton;
     if (!b) return;
     if (b.action === 'section') this.goToSection(b.cible);
     else { this.onSound('open'); this.onAction({ type: 'bouton', bouton: b }); }
   }
 
   openDetail(el) {
-    this.detail = { el, section: this.section, scroll: 0, maxScroll: 0, btn: 0, buttons: [] };
+    this.detail = { el, section: this.sections[this.ouverte], scroll: 0, maxScroll: 0, btn: 0, buttons: [] };
     this.hover = null; this.fade = 0; this.dirty = true;
     this.onSound('open');
     const paras = pageParagraphs(el).join(' ');
@@ -531,7 +1025,7 @@ export class TVMenu {
   closeDetail() {
     this.detail = null; this.hover = null; this.fade = 0; this.dirty = true;
     this.onSound('back');
-    this.onAnnounce('Retour à la section ' + this.section.label);
+    this.onAnnounce('Retour à la section ' + this.sections[this.ouverte].label);
   }
 
   activateDetailButton(b) {
@@ -624,7 +1118,7 @@ function createScreenMaterial(uiTexture) {
 // ---------------------------------------------------------------------
 //  Utilitaires de dessin
 // ---------------------------------------------------------------------
-function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2))); }
 
 function drawIcon(g, name, cx, cy, scale, lw, color) {
   g.save();
@@ -661,11 +1155,48 @@ function ellipsize(g, text, maxW) {
   return text.slice(0, lo).trimEnd() + '…';
 }
 
-function fitFont(g, text, weight, size, maxW) {
+/** Plus grande taille de police (entre min et size) pour que le texte tienne sur une ligne. */
+function fitFont(g, text, weight, size, maxW, min = 48) {
   let s = size;
   g.font = font(weight, s);
-  while (s > 48 && g.measureText(text).width > maxW) { s -= 4; g.font = font(weight, s); }
+  while (s > min && g.measureText(text).width > maxW) { s -= 2; g.font = font(weight, s); }
   return s;
+}
+
+/** Texte sur plusieurs lignes, dont la police est réduite jusqu'à ce qu'il tienne. */
+function fitWrap(g, text, weight, size, min, maxW, maxLines) {
+  for (let s = size; ; s -= 2) {
+    g.font = font(weight, s);
+    const lines = wrap(g, text, maxW);
+    if (s <= min || (lines.length <= maxLines && lines.every(l => g.measureText(l).width <= maxW))) {
+      return { size: s, lines: clampLines(lines, maxLines).map(l => ellipsize(g, l, maxW)) };
+    }
+  }
+}
+
+/** « Poste · Entreprise · 2024 – 2026 » → intitulé, suite et date (la date est le dernier morceau s'il contient un chiffre). */
+function decouper(texte) {
+  const parts = String(texte || '').split(/\s+·\s+/);
+  const date = parts.length > 1 && /\d/.test(parts[parts.length - 1]) ? parts.pop() : '';
+  return { titre: parts[0], suite: parts.slice(1).join(' · '), date };
+}
+
+function iconeDuLien(lien) {
+  const u = lien ? lien.url : '';
+  if (/^mailto:/i.test(u)) return 'mail';
+  if (/^tel:/i.test(u)) return 'phone';
+  if (/\.pdf($|[?#])/i.test(u)) return 'file';
+  return u ? 'link' : 'globe';
+}
+
+function libelleDuLien(lien) {
+  const u = lien ? lien.url : '';
+  if (/^mailto:/i.test(u)) return 'Écrire un email';
+  if (/^tel:/i.test(u)) return 'Appeler';
+  if (/\.pdf($|[?#])/i.test(u)) return 'Ouvrir le PDF';
+  if (/linkedin\.com/i.test(u)) return 'Voir le profil';
+  if (/github\.com/i.test(u)) return 'Voir sur GitHub';
+  return 'Ouvrir le lien';
 }
 
 function initials(name) {

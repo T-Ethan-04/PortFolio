@@ -58,6 +58,7 @@ function normalize(data) {
     titre: s.titre || s.label || '',
     sousTitre: s.sousTitre || '',
     icone: s.icone || 'star',
+    affichage: s.affichage || '',
     couleurs: Array.isArray(s.couleurs) && s.couleurs.length >= 2 ? s.couleurs : DEFAULT_COLORS[i % DEFAULT_COLORS.length],
     elements: (s.elements || []).map(e => (typeof e === 'string' ? { texte: e } : e)).filter(e => e && e.texte),
     bouton: s.bouton && s.bouton.texte ? s.bouton : null,

@@ -25,6 +25,7 @@ import { UISound } from './sound.js';
 import { createCinematicPass, createSanitizePass } from './effects.js';
 import { creerEclairage } from './eclairage.js';
 import { Musique, brancherLecteur } from './musique.js';
+import { brancherThermostat } from './meteo.js';
 
 // ---------------------------------------------------------------------
 //  Réglages
@@ -146,9 +147,10 @@ async function main() {
   room = buildRoom(renderer, menu.material);
   room.setAmbience(menu.section ? menu.section.couleurs[0] : '#3d8bff');
   const { scene } = room;
-  const eclairage = creerEclairage(room, renderer);   // lumière selon l'heure du visiteur
+  const eclairage = creerEclairage(room, renderer);   // lumière selon l'heure du salon et la météo
+  const thermostat = brancherThermostat(eclairage.climat, room, $);
   document.fonts && document.fonts.ready.then(() => { menu.dirty = true; });
-  setInterval(() => { menu.dirty = true; }, 30000);   // horloge
+  setInterval(() => { menu.dirty = true; }, 4000);    // horloge de la télé (l'heure du salon défile vite)
   progress.base = 1; showProgress('Chargement de l\'avatar');
 
   // ---------- caméra ----------
@@ -344,12 +346,15 @@ async function main() {
     ray.setFromCamera(ptr, camera);
     return ray.intersectObject(room.screen)[0];
   }
-  function pickEnceinte(e) {
+  function pickZones(e, zones) {
     ptr.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     ray.setFromCamera(ptr, camera);
-    return ray.intersectObjects(room.enceinte.zones, false)[0];
+    return ray.intersectObjects(zones, false)[0];
   }
-  let surEnceinte = false;
+  const pickEnceinte = e => pickZones(e, room.enceinte.zones);
+  const pickThermostat = e => pickZones(e, room.thermostat.zones);
+  const thermoHint = isMobile ? 'Touche le thermostat pour changer la météo' : 'Clique sur le thermostat pour changer la météo';
+  let surEnceinte = false, surThermostat = false;
   musique.onChange(e => {   // texte d'aide à jour si la souris est sur l'enceinte
     if (surEnceinte) hintText.textContent = e.joue ? 'Clique sur une enceinte pour mettre la musique en pause' : 'Clique sur une enceinte pour lancer la musique';
   });
@@ -362,6 +367,7 @@ async function main() {
     downAt = null;
     if (mode === 'intro') return endIntro();
     if (mode === 'room' && pickEnceinte(e)) { musique.basculer(); lecteur.montrer(); return; }
+    if (mode === 'room' && pickThermostat(e)) { thermostat.basculer(); sound.play('focus'); return; }
     const hit = pick(e);
     if (!hit) return;
     if (mode === 'room') enterTV();
@@ -380,7 +386,12 @@ async function main() {
       surEnceinte = enceinte;
       hintText.textContent = enceinte ? (musique.joue ? 'Clique sur une enceinte pour mettre la musique en pause' : 'Clique sur une enceinte pour lancer la musique') : roomHint;
     }
-    pointer = pointer || enceinte;
+    const thermo = mode === 'room' && !hit && !enceinte && !!pickThermostat(e);
+    if (thermo !== surThermostat) {
+      surThermostat = thermo;
+      if (!enceinte) hintText.textContent = thermo ? thermoHint : roomHint;
+    }
+    pointer = pointer || enceinte || thermo;
     canvas.style.cursor = pointer ? 'pointer' : (mode === 'room' ? 'grab' : 'default');
   });
   canvas.addEventListener('pointerleave', () => menu.setHover(false));
@@ -442,6 +453,7 @@ async function main() {
     avatar.update(dt, t);
     menu.update(dt);
     eclairage.update(dt, t);
+    thermostat.update(dt);
     room.enceinte.pulser(musique.niveau(), musique.joue);
     room.update(dt, t);
     if (intro) updateIntro(dt);
@@ -475,8 +487,11 @@ async function main() {
   hideLoader();
   window.__portfolio = {
     scene, camera, avatar, menu, renderer, room, sound, applyQuality, eclairage, musique,
-    /** Change l'heure de l'éclairage (ex. 19.5 ou "7h30") ; null = heure réelle. */
+    /** Change l'heure du salon (ex. 19.5 ou "7h30"). */
     heure: h => eclairage.heure(h),
+    /** Change la météo : 'soleil', 'nuageux', 'pluie', 'neige' ou 'auto'. */
+    meteo: t => eclairage.meteo(t),
+    climat: eclairage.climat, thermostat,
     get mode() { return mode; }, get quality() { return quality; }, enterTV, leaveTV, endIntro,
     /** Débogage : place la caméra librement (console du navigateur). */
     vue(pos, tgt) { mode = 'debug'; intro = null; camera.position.set(...pos); controls.target.set(...tgt); camera.lookAt(controls.target); },
