@@ -30,7 +30,7 @@
     "photo": "",
     "permis": "Permis B",
     "langues": ["Français · langue maternelle", "Anglais · B2", "Espagnol · B1"],
-    "centresInteret": ["Tennis", "Cuisine", "Backgammon", "Cinéma", "Voyages"]
+    "centresInteret": ["Tennis", "Cuisine", "Backgammon", "Cinéma", "Voyages", "Jeux vidéo"]
   },
 
   "musique": {
@@ -56,10 +56,9 @@
       "elements": [
         { "texte": "Étudiant en 2e année de Bachelor AI Applied to Business", "detail": "Après une prépa ingénieur à l'EIGSI et une licence de mathématiques" },
         { "texte": "Je recherche une alternance en IA, data ou automatisation", "detail": "À partir de septembre 2027" },
-        { "texte": "Maths, IA générative, Python… et 7 étés sur le terrain", "detail": "Vente chez adidas et Levi's, gérant suppléant de restaurant" },
-        { "texte": "En dehors des cours", "detail": "Tennis · Cuisine · Backgammon · Cinéma · Voyages" }
+        { "texte": "En dehors des cours", "detail": "Tennis · Cuisine · Backgammon · Cinéma · Voyages · Jeux vidéo" }
       ],
-      "bouton": { "texte": "Voir mes projets", "action": "section", "cible": "projets" }
+      "bouton": { "texte": "Voir mes compétences", "action": "section", "cible": "competences" }
     },
     {
       "id": "projets",
@@ -69,34 +68,7 @@
       "icone": "folder",
       "affichage": "cartes",
       "couleurs": ["#ff7a45", "#ff3d77"],
-      "elements": [
-        {
-          "texte": "Portfolio 3D interactif",
-          "detail": "Ce site : un salon en 3D (Three.js) où le portfolio s'affiche sur la télé, façon menu de console. Contenu modifiable via un simple fichier JSON.",
-          "page": {
-            "titre": "Portfolio 3D interactif",
-            "texte": [
-              "Un salon modélisé en 3D dans le navigateur avec Three.js : mon avatar joue à la console, et tout le portfolio s'affiche sur la télé comme un menu de jeu.",
-              "Le contenu (sections, textes, liens) est lu dans un seul fichier JSON : je peux le mettre à jour sans toucher au code. Une version simple et accessible est générée à partir du même fichier.",
-              "Points techniques : avatar articulé posé par cinématique inverse, menu dessiné sur un canvas utilisé comme texture, occlusion ambiante, qualité adaptée automatiquement à l'appareil.",
-              "[À COMPLÉTER : ce que tu as appris, temps passé, outils d'IA utilisés]"
-            ],
-            "lien": { "texte": "Voir la version simple", "url": "simple.html" }
-          }
-        },
-        {
-          "texte": "Serveur MCP · projet de groupe",
-          "detail": "Création en équipe d'un serveur MCP (Model Context Protocol) qui connecte une IA à des outils utiles au quotidien. [Ton rôle et le résultat]",
-          "page": {
-            "texte": [
-              "[À COMPLÉTER : le problème de départ, ce que fait le serveur, les outils connectés.]",
-              "[À COMPLÉTER : ton rôle dans l'équipe, les technologies (Python…), le résultat.]"
-            ]
-          }
-        },
-        { "texte": "Hackathon Artefact · Adopt AI", "detail": "Novembre 2026 · [Sujet, équipe et résultat — à retirer si tu n'y participes pas]" },
-        { "texte": "Business plan · Workshop Data", "detail": "Eugenia School · Modèle économique et projection financière de [nom du projet]" }
-      ],
+      "elements": [],
       "bouton": { "texte": "Me contacter", "action": "section", "cible": "contact" }
     },
     {
@@ -108,11 +80,13 @@
       "affichage": "etiquettes",
       "couleurs": ["#f5b400", "#ff7a45"],
       "elements": [
-        { "texte": "IA et data", "detail": "IA générative · Agents IA · Automatisation et no-code" },
-        { "texte": "Outils data et IA", "detail": "Python · SQL · Excel · Power BI · Databricks · Jupyter / Colab · Dust · ChatGPT, Claude, Mistral" },
-        { "texte": "Bureautique et collaboration", "detail": "Google Workspace · Microsoft Office · Notion · Canva / Figma · GitHub / VS Code" },
+        { "texte": "Intelligence artificielle", "detail": "IA générative · Agents IA · Prompt engineering · Claude Code · MCP (Model Context Protocol) · Dust · ChatGPT, Claude, Mistral" },
+        { "texte": "Data", "detail": "Python · SQL · Excel · Power BI · Databricks · Jupyter / Colab · Supabase (PostgreSQL) · Collecte de données web" },
+        { "texte": "Automatisation et déploiement", "detail": "Automatisation et no-code · n8n · Docker · Vercel · GitHub / VS Code" },
+        { "texte": "Mathématiques", "detail": "Algèbre linéaire · Probabilités · Analyse numérique" },
+        { "texte": "Bureautique et collaboration", "detail": "Google Workspace · Microsoft Office · Notion · Canva / Figma" },
         { "texte": "Business", "detail": "Gestion de projet · Business plan · Entrepreneuriat" },
-        { "texte": "Terrain", "detail": "Vente et relation client · Management d'équipe · Gestion des stocks · Logiciels de caisse" },
+        { "texte": "Terrain", "detail": "Vente et relation client · Management d'équipe · Gestion des stocks · Gestion des plannings · Commandes fournisseurs · Logiciels de caisse · Suivi du chiffre d'affaires" },
         { "texte": "Langues", "detail": "Français (langue maternelle) · Anglais B2 · Espagnol B1" }
       ],
       "bouton": { "texte": "Me contacter", "action": "section", "cible": "contact" }

@@ -76,12 +76,13 @@ Chaque section choisit la mise en page de son écran avec `"affichage"` :
 |----------------|--------------|------------|
 | `"profil"`     | carte d'identité à gauche (photo ou initiales, ce que tu recherches, ville), points clés à droite | Profil |
 | `"cartes"`     | grandes cartes : titre, texte, et « Ouvrir la fiche » s'il y a une `"page"` (utilisé si rien n'est indiqué) | Projets |
-| `"etiquettes"` | un titre et des étiquettes : le `detail` est découpé à chaque « · » | Compétences |
+| `"etiquettes"` | un titre et des étiquettes : le `detail` est découpé à chaque « · ». Les groupes se rangent en colonnes et la taille du texte s'adapte pour que tout tienne à l'écran | Compétences |
 | `"frise"`      | frise chronologique : la date est la fin du `texte`, après le dernier « · » (ex. `"Vendeur · adidas · Étés 2020 – 2024"`) | Expériences, Formation |
 | `"contact"`    | grandes touches avec une icône choisie d'après le `lien` (email, lien, PDF) | Contact |
 
 - Si un texte est trop long pour sa carte, il est coupé et « Lire la suite » ouvre le texte complet.
 - S'il y a trop d'éléments pour l'écran, la section défile (flèches ou molette).
+- Une section peut rester vide (`"elements": []`) : son écran n'affiche alors que son titre et son bouton.
 - Tailles des vignettes et durée de l'animation de lancement : objet **`MENU`**, en haut de `js/tvmenu.js`.
 
 ### Ajouter une fiche (texte long, image, lien)
