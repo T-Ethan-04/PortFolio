@@ -1,19 +1,26 @@
 // =====================================================================
-//  eclairage.js — La lumière du salon suit l'heure réelle du visiteur.
+//  eclairage.js — La lumière du salon suit l'heure du salon, qui défile
+//  (une journée en 4 minutes), et la météo du jour (voir meteo.js).
 //
-//  • L'heure vient du navigateur (new Date()), sans aucun service externe.
-//  • TOUS les réglages sont dans l'objet ECLAIRAGE juste en dessous.
-//  • Entre deux repères horaires, couleurs et intensités sont interpolées
-//    selon l'heure et la minute exactes. L'heure est relue chaque minute
-//    et la scène glisse en douceur vers le nouvel état (jamais de saut).
+//  • TOUS les réglages de lumière sont dans l'objet ECLAIRAGE juste en dessous.
+//    Durée d'une journée, chances de chaque météo, températures : objet METEO
+//    en haut de meteo.js.
+//  • Entre deux repères horaires, couleurs et intensités sont interpolées.
+//    La météo vient ensuite modifier cette lumière : ciel gris et soleil caché
+//    quand c'est couvert, soleil plus fort et ombres franches au grand soleil,
+//    forêt enneigée, pluie et neige dehors, gouttes ou givre sur la vitre.
 //
 //  Pour tester (à ajouter à la fin de l'adresse du site) :
-//    ?heure=12   ?heure=23   ?heure=7h30   ?heure=19.5   force l'heure
-//    ?cycle=60                             une journée entière en 60 s
+//    ?heure=12   ?heure=7h30       heure de départ du salon
+//    ?cycle=60                     une journée entière en 60 s
+//    ?cycle=0&heure=12             heure figée (?cycle=0 seul : heure réelle)
+//    ?meteo=pluie                  météo forcée (soleil, nuageux, pluie, neige)
 //  Dans la console du navigateur :
-//    __portfolio.heure(19.5)   change l'heure en direct (null = heure réelle)
+//    __portfolio.heure(19.5)   change l'heure en direct
+//    __portfolio.meteo('neige')
 // =====================================================================
 import * as THREE from 'three';
+import { Climat, lireHeure, creerEffetsMeteo } from './meteo.js';
 
 export const ECLAIRAGE = {
   // ------------------------------------------------------------------
@@ -105,7 +112,7 @@ export const ECLAIRAGE = {
   soleil: {
     lever: 6.25,          // le soleil passe l'horizon (6 h 15)
     coucher: 19.75,       // … et disparaît (19 h 45)
-    hauteurMidi: 45,      // degrés au-dessus de l'horizon à 12 h (le plus haut)
+    hauteurMidi: 31,      // degrés au-dessus de l'horizon à 12 h (plus bas = la tache de soleil entre plus loin dans la pièce)
     directionMatin: -40,  // degrés : le matin, la lumière file vers le mur de la télé…
     directionSoir: 25,    // … le soir, vers le canapé et l'avatar
   },
@@ -121,44 +128,24 @@ export const ECLAIRAGE = {
 };
 
 // =====================================================================
-//  Heure affichée
+//  Heure du salon : elle défile (voir meteo.js, objet METEO)
 // =====================================================================
 const DEG = Math.PI / 180;
 const clamp01 = x => Math.min(1, Math.max(0, x));
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
-/** Lit une heure écrite librement : "12", "7.5", "7,5", "7h30", "19:45", "7h". */
-export function lireHeure(v) {
-  if (v == null || v === '') return null;
-  const m = String(v).trim().toLowerCase().match(/^(\d{1,2})(?:[.,](\d+))?(?:\s*[h:]\s*(\d{1,2})?)?$/);
-  if (!m) return null;
-  let h = +m[1];
-  if (m[2]) h += parseFloat('0.' + m[2]);
-  if (m[3]) h += +m[3] / 60;
-  return h >= 0 && h <= 24 ? h % 24 : null;
-}
-
-const params = new URLSearchParams(location.search);
-const horloge = {
-  fixe: lireHeure(params.get('heure')),                    // null = heure réelle
-  cycle: Math.max(0, parseFloat(params.get('cycle')) || 0), // secondes pour 24 h (test)
-  depart: performance.now(),
-};
-
-function heureReelle() { const d = new Date(); return d.getHours() + d.getMinutes() / 60; }
+export { lireHeure };
+/** L'horloge, la météo et la température du salon (une seule pour tout le site). */
+export const climat = new Climat();
 
 /** Heure (décimale) que la scène doit montrer. */
-export function heureVoulue() {
-  const base = horloge.fixe ?? heureReelle();
-  if (!horloge.cycle) return base;
-  return (base + (performance.now() - horloge.depart) / 1000 / horloge.cycle * 24) % 24;
-}
+export function heureVoulue() { return climat.heure; }
 
-/** Date pour l'horloge de la télé (suit ?heure= quand on teste). */
+/** Date pour l'horloge de la télé (suit l'heure du salon). */
 export function maintenant() {
   const d = new Date();
-  if (horloge.fixe === null && !horloge.cycle) return d;
-  const h = heureVoulue();
+  if (climat.reelle) return d;
+  const h = climat.heure;
   d.setHours(Math.floor(h), Math.floor((h % 1) * 60 + 1e-6), 0, 0);
   return d;
 }
@@ -242,6 +229,7 @@ export function creerVue({ plan, fenetre, oeil = 1.85, anisotropie = 4 }) {
     uBrume: { value: new THREE.Color() }, uBrumeForce: { value: 0.5 }, uEtoiles: { value: 0 }, uLum: { value: 1 },
     uSoleil: { value: new THREE.Color(0, 0, 0) }, uSoleilUV: { value: new THREE.Vector2(-1, -1) },
     uLune: { value: new THREE.Color(0, 0, 0) }, uLuneUV: { value: new THREE.Vector2(-1, -1) },
+    uNeige: { value: 0 }, uNeigeCol: { value: new THREE.Color(1, 1, 1) }, uPluie: { value: 0 },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -250,8 +238,8 @@ export function creerVue({ plan, fenetre, oeil = 1.85, anisotropie = 4 }) {
       void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */`
       uniform sampler2D uMasque; uniform float uTemps, uAspect, uHorizonV, uLoinV, uMoyenV, uProcheV;
-      uniform vec3 uHaut, uMilieu, uHorizon, uLoin, uMoyen, uPres, uBrume, uSoleil, uLune;
-      uniform float uBrumeForce, uEtoiles, uLum; uniform vec2 uSoleilUV, uLuneUV;
+      uniform vec3 uHaut, uMilieu, uHorizon, uLoin, uMoyen, uPres, uBrume, uSoleil, uLune, uNeigeCol;
+      uniform float uBrumeForce, uEtoiles, uLum, uNeige, uPluie; uniform vec2 uSoleilUV, uLuneUV;
       varying vec2 vUv;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float bruit(vec2 p) {
@@ -280,20 +268,35 @@ export function creerVue({ plan, fenetre, oeil = 1.85, anisotropie = 4 }) {
         float n2 = fbm(vec2(uv.x * uAspect * 2.4 - uTemps * 0.007, uv.y * 13.0 + 3.0));
         float aiguilles = fbm(uv * vec2(uAspect * 90.0, 160.0));            // branches et aiguilles
         float massif = fbm(uv * vec2(uAspect * 9.0, 14.0));
-        col = mix(col, mix(uLoin, uBrume, 0.2 + 0.35 * uBrumeForce), m.r);
+        // neige posée sur les branches (par plaques)
+        float couvre = uNeige * smoothstep(0.5, 0.78, aiguilles + 0.1 * massif);
+        vec3 loin = mix(uLoin, uNeigeCol * 0.8, uNeige * 0.4);
+        col = mix(col, mix(loin, uBrume, 0.2 + 0.35 * uBrumeForce), m.r);
         float vallee = smoothstep(uMoyenV - 0.05, uMoyenV + 0.04, uv.y) * (1.0 - smoothstep(uLoinV, uLoinV + 0.07, uv.y));
         col = mix(col, uBrume, uBrumeForce * vallee * (0.35 + 0.65 * smoothstep(0.3, 0.75, n1)));
         float colonnes = fbm(vec2(uv.x * uAspect * 45.0, uv.y * 4.0));        // troncs et colonnes d'arbres
         vec3 moyen = uMoyen * (0.75 + 0.5 * aiguilles) * (0.8 + 0.4 * colonnes);
+        moyen = mix(moyen, uNeigeCol * (0.7 + 0.3 * aiguilles), couvre * 0.55);
         col = mix(col, mix(moyen, uBrume, 0.42 * uBrumeForce), m.g);
         float bas = smoothstep(uProcheV - 0.08, uProcheV + 0.05, uv.y) * (1.0 - smoothstep(uMoyenV - 0.02, uMoyenV + 0.06, uv.y));
         col = mix(col, uBrume, uBrumeForce * bas * 0.8 * smoothstep(0.3, 0.8, n2));
         vec3 pres = uPres * (0.55 + 0.9 * aiguilles) * (0.8 + 0.4 * massif) * (0.7 + 0.6 * colonnes);
         pres *= 0.75 + 0.45 * smoothstep(uProcheV - 0.25, uProcheV + 0.3, uv.y);
+        pres = mix(pres, uNeigeCol * (0.6 + 0.4 * aiguilles) * (0.85 + 0.3 * massif), couvre * 0.5);
         col = mix(col, pres, m.b);
         float pied = 1.0 - smoothstep(uProcheV - 0.3, uProcheV + 0.02, uv.y);
         col = mix(col, uBrume, uBrumeForce * pied * 0.25 * smoothstep(0.45, 0.9, n2));
+        col = mix(col, mix(uBrume, uNeigeCol, 0.5), uNeige * pied * 0.35);  // sol enneigé au pied des arbres
         col = mix(col, uBrume, uBrumeForce * 0.03);
+        // rideau de pluie au loin : traînées fines qui défilent
+        if (uPluie > 0.01) {
+          for (int c = 0; c < 2; c++) {
+            float e = float(c);
+            vec2 rp = vec2(uv.x * uAspect * (260.0 + 120.0 * e) + uv.y * 9.0, uv.y * (26.0 + 10.0 * e) + uTemps * (11.0 + 5.0 * e) + e * 3.7);
+            float trait = step(0.94, hash(floor(rp))) * smoothstep(0.35, 0.0, abs(fract(rp.x) - 0.5)) * smoothstep(0.0, 0.3, fract(rp.y)) * smoothstep(1.0, 0.7, fract(rp.y));
+            col = mix(col, uBrume * 1.1, uPluie * (0.09 - 0.03 * e) * trait);
+          }
+        }
         gl_FragColor = vec4(col * uLum, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -309,8 +312,12 @@ export function creerVue({ plan, fenetre, oeil = 1.85, anisotropie = 4 }) {
   };
   return {
     material,
-    /** Couleurs du paysage + soleil/lune ({ versSoleil, soleil, versLune, lune }). */
-    mettreAJour(ciel, astres) {
+    /** Couleurs du paysage + soleil/lune ({ versSoleil, soleil, versLune, lune }) + météo ({ neige, neigeCouleur, pluie }). */
+    mettreAJour(ciel, astres, meteo) {
+      if (meteo) {
+        uniforms.uNeige.value = meteo.neige; uniforms.uPluie.value = meteo.pluie;
+        uniforms.uNeigeCol.value.copy(meteo.neigeCouleur);
+      }
       uniforms.uHaut.value.copy(ciel.haut); uniforms.uMilieu.value.copy(ciel.milieu); uniforms.uHorizon.value.copy(ciel.horizon);
       uniforms.uLoin.value.copy(ciel.loin); uniforms.uMoyen.value.copy(ciel.moyen); uniforms.uPres.value.copy(ciel.pres);
       uniforms.uBrume.value.copy(ciel.brume); uniforms.uBrumeForce.value = ciel.brumeForce;
@@ -408,9 +415,68 @@ export function creerEclairage(room, renderer) {
   const halo = { versSoleil, versLune, soleil: new THREE.Color(), lune: new THREE.Color() };
   const ledAllumee = room.bandeau.materiau.color.clone(), ledEteinte = new THREE.Color(0.35, 0.33, 0.31);
   room.enveloppeSoleil.visible = true;   // soleil et lune n'entrent que par la baie
+  // ---------- la météo modifie la lumière de l'heure ----------
+  const effets = creerEffetsMeteo(room);
+  const gris = new THREE.Color(), tmp = new THREE.Color();
+  const bleuGrandSoleil = new THREE.Color('#4f86c8');
+  const neigeJour = new THREE.Color('#eef3f8'), neigeNuit = new THREE.Color('#3a4766');
+  const dehorsJour = new THREE.Color('#d9e1ea'), dehorsNuit = new THREE.Color('#33405a');
+  const meteoVue = { neige: 0, pluie: 0, neigeCouleur: new THREE.Color() };
+  const lumDehors = new THREE.Color(), lumDedans = new THREE.Color();
+  let M = climat.effets();
+  const luminance = c => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  /** Rapproche une couleur d'un gris de même luminosité (t = 0 : inchangée). */
+  const griser = (c, t, k = 1) => { const l = luminance(c) * k; c.lerp(gris.setRGB(l * 0.97, l, l * 1.05), t); };
+
+  function appliquerMeteo(e) {
+    const c = M.couvert, jour = smooth(-6, 10, e), S = M.soleil * smooth(-2, 10, e);
+    const ciel = etat.ciel;
+    // ciel couvert : couleurs grises, ciel uniforme, plus de brume, plus d'étoiles
+    if (c > 0.001) {
+      const moyenne = (luminance(ciel.haut) + luminance(ciel.milieu) + luminance(ciel.horizon)) / 3;
+      for (const k of ['haut', 'milieu', 'horizon']) {
+        const l = luminance(ciel[k]) || 1e-4;
+        griser(ciel[k], c * 0.85, (moyenne / l) * (k === 'horizon' ? 1.04 : 0.96));
+      }
+      for (const k of ['loin', 'moyen']) griser(ciel[k], c * 0.4);
+      griser(ciel.pres, c * 0.25, 0.85);   // les sapins proches gardent leur vert sombre
+      griser(ciel.brume, c * 0.6);
+      griser(etat.ambiance.couleurCiel, c * 0.7);
+    }
+    // grand soleil : ciel plus bleu et plus pur
+    if (S > 0.001) {
+      ciel.haut.lerp(tmp.copy(bleuGrandSoleil).multiplyScalar(Math.max(0.6, luminance(ciel.haut) / luminance(bleuGrandSoleil))), 0.4 * S);
+      ciel.brumeForce *= 1 - 0.45 * S;
+    }
+    // neige : horizon et brume plus clairs
+    if (M.neige > 0.001) {
+      ciel.brume.lerp(tmp.copy(neigeNuit).lerp(neigeJour, jour), 0.35 * M.neige);
+      ciel.horizon.lerp(tmp.copy(neigeNuit).lerp(neigeJour, jour).multiplyScalar(0.9), 0.2 * M.neige);
+    }
+    ciel.brumeForce = clamp01(ciel.brumeForce + M.brume);
+    ciel.etoiles *= 1 - c;
+    ciel.luminosite *= (1 - 0.2 * c) * (1 + 0.08 * S);
+    // le soleil est caché quand c'est couvert, plus fort au grand soleil (ombres franches)
+    etat.soleil.intensite *= (1 - 0.93 * c) * (1 + 0.55 * S);
+    etat.lune.intensite *= 1 - 0.85 * c;
+    // lumière diffuse : un peu plus faible au grand soleil (plus de contraste), plus grise si couvert
+    etat.ambiance.intensite *= (1 - 0.15 * c) * (1 - 0.35 * S);
+    etat.ambiance.reflets *= (1 - 0.2 * c) * (1 - 0.3 * S);
+    // temps gris : on allume les lampes et le bandeau LED
+    etat.lampes = Math.max(etat.lampes, 0.7 * c * jour + etat.lampes * (1 - jour));
+    etat.bandeau = Math.max(etat.bandeau, 0.65 * c);
+
+    meteoVue.neige = M.neige; meteoVue.pluie = M.pluie;
+    meteoVue.neigeCouleur.copy(neigeNuit).lerp(neigeJour, jour);
+    lumDehors.copy(dehorsNuit).lerp(dehorsJour, jour);
+    lumDedans.copy(dehorsNuit).lerp(dehorsJour, jour).lerp(tmp.set('#ffd4a8'), 0.35 * clamp01(etat.lampes) * (1 - jour));
+    return c;
+  }
+
   function appliquer(h) {
     etatA(h);
     const e = hauteurSoleil(h), leve = e > 0;
+    const couvert = appliquerMeteo(e);
     const attenuation = renderer.shadowMap.enabled ? 1 : C.sansOmbres;
     directionDepuis(Math.max(e, 0.5), orientationSoleil(h), versSoleil).negate();
     directionDepuis(C.lune.hauteur, C.lune.direction, versLune).negate();
@@ -425,8 +491,8 @@ export function creerEclairage(room, renderer) {
       L.ciel.intensity = etat.lune.intensite * visibiliteLune * attenuation;
     }
     L.ciel.position.copy(L.ciel.target.position).addScaledVector(dir, -15);
-    halo.soleil.copy(etat.soleil.couleur).multiplyScalar(smooth(-3, 3, e) * 1.6);
-    halo.lune.setRGB(0.9, 0.94, 1.0).multiplyScalar(visibiliteLune * clamp01(etat.lune.intensite));
+    halo.soleil.copy(etat.soleil.couleur).multiplyScalar(smooth(-3, 3, e) * 1.6 * (1 - couvert));
+    halo.lune.setRGB(0.9, 0.94, 1.0).multiplyScalar(visibiliteLune * clamp01(etat.lune.intensite) * (1 - couvert));
 
     L.hemi.color.copy(etat.ambiance.couleurCiel);
     L.hemi.groundColor.copy(etat.ambiance.couleurSol);
@@ -447,39 +513,35 @@ export function creerEclairage(room, renderer) {
 
     L.tele.intensity = etat.tele;
     L.led.intensity = etat.retroeclairage;
-    room.vue.mettreAJour(etat.ciel, halo);
+    room.vue.mettreAJour(etat.ciel, halo, meteoVue);
     info.heure = h; info.hauteurSoleil = e; info.soleilLeve = leve;
   }
 
-  let cible = heureVoulue(), affichee = cible, ombres = renderer.shadowMap.enabled;
+  let affichee = climat.heure, ombres = renderer.shadowMap.enabled, cleMeteo = '';
   appliquer(affichee);
 
-  // l'heure est relue au début de chaque minute (et au retour sur l'onglet)
-  (function planifier() {
-    setTimeout(() => { cible = heureVoulue(); planifier(); }, 60000 - (Date.now() % 60000) + 30);
-  })();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) cible = heureVoulue(); });
-
   return {
-    etat, info, config: C,
+    etat, info, config: C, climat,
     update(dt, t = 0) {
       room.vue.update(t);
-      if (horloge.cycle) cible = heureVoulue();
-      const d = (((cible - affichee) % 24) + 36) % 24 - 12;   // écart le plus court, en heures
+      climat.avancer();
+      // l'heure affichée suit celle du salon ; après un grand saut (curseur du thermostat), elle glisse en douceur
+      const d = (((climat.heure - affichee) % 24) + 36) % 24 - 12;   // écart le plus court, en heures
       if (Math.abs(d) > 1e-6) {
-        if (horloge.cycle || Math.abs(d) < 1e-4) affichee = cible;
+        if (Math.abs(d) < 0.25) affichee = climat.heure;
         else affichee = (affichee + d * (1 - Math.exp(-dt * 3 / C.transition)) + 24) % 24;
         aAppliquer = true;
       }
+      M = climat.effets();
+      const cle = `${M.couvert.toFixed(4)}|${M.soleil.toFixed(4)}|${M.neige.toFixed(4)}|${M.pluie.toFixed(4)}`;
+      if (cle !== cleMeteo) { cleMeteo = cle; aAppliquer = true; }
       if (renderer.shadowMap.enabled !== ombres) { ombres = renderer.shadowMap.enabled; aAppliquer = true; }
       if (aAppliquer) { aAppliquer = false; appliquer(affichee); }
+      effets.update(t, renderer, M, lumDehors, lumDedans, !renderer.shadowMap.enabled);
     },
-    /** Change l'heure en direct (ex. 19.5 ou "7h30") ; null = retour à l'heure réelle. */
-    heure(h) {
-      horloge.fixe = h == null ? null : lireHeure(h);
-      horloge.depart = performance.now();
-      cible = heureVoulue();
-      return cible;
-    },
+    /** Change l'heure du salon en direct (ex. 19.5 ou "7h30"). */
+    heure(h) { return climat.regler(h); },
+    /** Change la météo : 'soleil', 'nuageux', 'pluie', 'neige' ou 'auto'. */
+    meteo(t) { climat.choisir(t); return climat.type; },
   };
 }

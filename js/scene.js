@@ -63,6 +63,7 @@ export const LAYOUT = {
 const BAIE = { z0: -3.25, z1: -0.25, y0: 0.03, y1: 2.78, profondeur: 0.25, xVitre: -4.2, meneau: -1.25 };
 const PAYSAGE = { x: -8.5, z0: -16, z1: 4, y0: -4, y1: 7 };   // panneau de la forêt, dehors
 const TASSEAUX = { x0: 1.0, x1: 2.7, nombre: 27 };
+const THERMOSTAT = { x: -3.42, y: 1.42 };   // position sur le mur de la télé (mètres)
 const MEUBLE = { x0: -1.7, x1: 2.7, bas: 0.22, haut: 0.62, profondeur: 0.42 };
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -424,6 +425,23 @@ export function buildRoom(renderer, screenMaterial) {
   lumiereTableau.target.position.set(0, -0.35, 0); tableau.add(lumiereTableau.target);
 
   // =================================================================
+  //  THERMOSTAT (mur de la télé, entre la baie et le tableau)
+  //  Son écran est dessiné par meteo.js ; un clic ouvre le panneau météo.
+  // =================================================================
+  const thermo = new THREE.Group(); thermo.name = 'thermostat';
+  thermo.position.set(THERMOSTAT.x, THERMOSTAT.y, -3.5); scene.add(thermo);
+  const corpsThermo = new THREE.MeshPhysicalMaterial({ color: '#e9e5dd', roughness: 0.5, clearcoat: 0.35, clearcoatRoughness: 0.3 });
+  add(rbox(0.088, 0.124, 0.018, 0.008, 4), corpsThermo, 0, 0, 0.009, thermo);
+  add(rbox(0.072, 0.096, 0.002, 0.006, 3), new THREE.MeshPhysicalMaterial({ color: '#050608', roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.03 }), 0, 0.008, 0.0182, thermo, false);
+  const ecranThermo = document.createElement('canvas'); ecranThermo.width = 192; ecranThermo.height = 256;
+  const texThermo = new THREE.CanvasTexture(ecranThermo);
+  texThermo.colorSpace = THREE.SRGBColorSpace; texThermo.anisotropy = maxAniso;
+  add(new THREE.PlaneGeometry(0.066, 0.088), new THREE.MeshBasicMaterial({ map: texThermo, color: new THREE.Color(1.5, 1.5, 1.5) }), 0, 0.008, 0.0195, thermo, false);
+  for (const x of [-0.013, 0.013]) add(new THREE.CircleGeometry(0.0026, 20), M.brass, x, -0.048, 0.0182, thermo, false);
+  const zoneThermostat = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.4, 0.16), new THREE.MeshBasicMaterial());
+  zoneThermostat.position.z = 0.08; zoneThermostat.visible = false; thermo.add(zoneThermostat);   // zone de clic (plus grande que l'objet)
+
+  // =================================================================
   //  LUMIÈRES DU CIEL ET D'AMBIANCE (pilotées par eclairage.js)
   // =================================================================
   // soleil le jour, lune la nuit : un seul projecteur, qui n'entre que par la baie
@@ -470,6 +488,9 @@ export function buildRoom(renderer, screenMaterial) {
     bandeau: { materiau: M.ledStrip },
     vue,
     enveloppeSoleil,
+    baie: BAIE,
+    // thermostat : zone de clic et écran (dessiné par meteo.js)
+    thermostat: { groupe: thermo, zones: [zoneThermostat], canvas: ecranThermo, texture: texThermo },
     // enceintes : zones de clic et LED (pilotées par main.js / musique.js)
     enceinte: {
       zones: zonesEnceintes, led: ledEnceinte,
