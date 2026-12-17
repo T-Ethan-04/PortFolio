@@ -10,10 +10,11 @@ Une **version simple** (`simple.html`), lisible partout et bien référencée, e
 /js/main.js          chargement, caméra, intro, clavier/souris, qualité
 /js/scene.js         le salon (meubles, lumières, ambiance) + ressources 3D
 /js/avatar.js        l'avatar, sa pose assise (objet POSE) et la manette
-/js/tvmenu.js        le menu animé affiché sur la télé
+/js/tvmenu.js        le menu de la télé : accueil en vignettes, écran de chaque section (réglages dans l'objet MENU)
 /js/sound.js         les sons d'interface (synthétisés, aucun fichier audio)
 /js/effects.js       le rendu « cinéma » (vignettage, grain)
-/js/eclairage.js     la lumière selon l'heure (réglages dans l'objet ECLAIRAGE)
+/js/eclairage.js     la lumière selon l'heure et la météo (réglages dans l'objet ECLAIRAGE)
+/js/meteo.js         journées qui défilent, météo, température, pluie/neige, thermostat (objet METEO)
 /js/musique.js       les enceintes : lecteur et ambiances composées en direct (lo-fi, slow au saxo)
 /js/content.js       lecture de content.json (partagé avec simple.html)
 /js/icons.js         les icônes des sections
@@ -59,11 +60,31 @@ Tu peux aussi coller ton fichier sur [jsonlint.com](https://jsonlint.com) pour l
   { "texte": "Nouvel élément", "detail": "Ce qui s'affiche dans l'aperçu" }
 ]
 ```
-- `texte` : la ligne affichée (obligatoire)
-- `detail` : la phrase d'aperçu (facultatif). Un élément qui a un `detail` s'ouvre en grand sur la télé.
+- `texte` : le titre de l'élément (obligatoire)
+- `detail` : le texte affiché sous le titre (facultatif)
 - `lien` : une adresse ouverte au clic (`"https://…"` ou `"mailto:…"`)
 
-### Ajouter une sous-page (texte long, image, lien)
+### Le menu de la télé : un accueil, puis un écran par section
+Le menu fonctionne comme celui d'une console :
+1. **L'accueil** n'affiche que les vignettes des sections, avec leur nom.
+2. Quand on **lance** une section (Entrée ou clic), sa vignette grandit, remplit l'écran, puis la section s'ouvre sur **son propre écran**.
+3. Un élément qui a une `"page"` s'ouvre en grand : c'est sa **fiche** (voir plus bas).
+
+Chaque section choisit la mise en page de son écran avec `"affichage"` :
+
+| `"affichage"`  | Mise en page | Pensé pour |
+|----------------|--------------|------------|
+| `"profil"`     | carte d'identité à gauche (photo ou initiales, ce que tu recherches, ville), points clés à droite | Profil |
+| `"cartes"`     | grandes cartes : titre, texte, et « Ouvrir la fiche » s'il y a une `"page"` (utilisé si rien n'est indiqué) | Projets |
+| `"etiquettes"` | un titre et des étiquettes : le `detail` est découpé à chaque « · » | Compétences |
+| `"frise"`      | frise chronologique : la date est la fin du `texte`, après le dernier « · » (ex. `"Vendeur · adidas · Étés 2020 – 2024"`) | Expériences, Formation |
+| `"contact"`    | grandes touches avec une icône choisie d'après le `lien` (email, lien, PDF) | Contact |
+
+- Si un texte est trop long pour sa carte, il est coupé et « Lire la suite » ouvre le texte complet.
+- S'il y a trop d'éléments pour l'écran, la section défile (flèches ou molette).
+- Tailles des vignettes et durée de l'animation de lancement : objet **`MENU`**, en haut de `js/tvmenu.js`.
+
+### Ajouter une fiche (texte long, image, lien)
 ```json
 {
   "texte": "Serveur MCP · projet de groupe",
@@ -213,21 +234,44 @@ Ressources gratuites : [Poly Haven](https://polyhaven.com) (HDRI `.hdr`, texture
 
 ---
 
-## 7. L'éclairage suit l'heure du visiteur
+## 7. Les journées défilent, avec la météo
 
-La lumière du salon suit l'heure de l'ordinateur ou du téléphone du visiteur (aucun service externe) :
+Le salon vit sa propre journée : elle démarre à l'heure réelle du visiteur, puis **24 h passent en 4 minutes**
+(aucun service externe). La lumière suit l'heure :
 
 | Heure | Ambiance |
 |-------|----------|
 | 21 h – 6 h | nuit : forêt sombre sous les étoiles, clair de lune bleuté par la baie, lampes et bandeau LED allumés, la lueur de la télé éclaire l'avatar |
 | 6 h – 8 h | aube : ciel orange et rose, soleil rasant et chaud par la baie (taches de lumière sur le mur de la télé), les lampes s'éteignent peu à peu |
-| 8 h – 18 h | jour : forêt dans la brume, soleil franc par la baie avec des ombres nettes, lampes éteintes (maximum à 12 h) |
+| 8 h – 18 h | jour : soleil par la baie, la tache de lumière traverse la pièce jusqu'au tapis avec des ombres nettes (meubles, montant de la baie) |
 | 18 h – 21 h | crépuscule : ciel orange puis violet, lumière dorée et basse sur le canapé, les lampes se rallument peu à peu |
 
-- L'heure est relue chaque minute et tout change en douceur. L'écran de la télé reste lisible à toute heure.
-- **Tester une heure** : ajoute `?heure=12`, `?heure=23` ou `?heure=7h30` à l'adresse (ex. `https://ethan-tosic.vercel.app/?heure=7h30`).
-  `?cycle=60` fait défiler une journée entière en 60 secondes. Dans la console (F12) : `__portfolio.heure(19.5)`.
-- **Tous les réglages** (horaires, couleurs, intensités, course du soleil) sont dans l'objet **`ECLAIRAGE`**, en haut de `js/eclairage.js`.
+**La météo** est tirée au hasard chaque jour (à 4 h du matin du salon) et change en douceur :
+
+| Météo | Ce qu'on voit | Températures |
+|-------|---------------|--------------|
+| Grand soleil | ciel bleu pur, soleil plus fort, ombres franches ; la nuit, ciel étoilé | 12 à 30 °C |
+| Nuageux | ciel gris, plus de soleil direct, lampes allumées | 7 à 18 °C |
+| Pluie | pluie qui tombe dehors, rideau de pluie sur la forêt, gouttes et coulures sur la vitre | 5 à 14 °C |
+| Neige | flocons, sapins enneigés, givre dans les coins de la vitre | −6 à 2 °C |
+
+**Le thermostat** est accroché sur le mur de la télé, entre la baie et le tableau. Son écran affiche la température,
+la météo et l'heure du salon. Un clic dessus (ou sur le bouton thermomètre en haut à droite) ouvre un petit panneau :
+- **Auto** (météo au hasard) ou une météo au choix ;
+- **pause** pour arrêter le temps, et un **curseur** pour choisir l'heure du salon ;
+- la température la plus basse et la plus haute du jour.
+
+Pour tester, ajoute à l'adresse :
+- `?meteo=soleil`, `?meteo=nuageux`, `?meteo=pluie` ou `?meteo=neige` : météo forcée ;
+- `?heure=7h30` : heure de départ du salon ; `?cycle=60` : une journée en 60 s ;
+- `?cycle=0&heure=12` : heure figée ; `?cycle=0` seul : le salon suit l'heure réelle, comme avant.
+
+Dans la console (F12) : `__portfolio.heure(19.5)`, `__portfolio.meteo('neige')` (ou `'auto'`).
+
+**Les réglages** :
+- durée d'une journée, chances de chaque météo, températures, quantité de pluie et de neige : objet **`METEO`**, en haut de `js/meteo.js` ;
+- horaires, couleurs, intensités, course du soleil : objet **`ECLAIRAGE`**, en haut de `js/eclairage.js` ;
+- position du thermostat : `THERMOSTAT`, en haut de `js/scene.js`.
 
 ---
 
@@ -261,9 +305,10 @@ La musique baisse quand on navigue dans la télé, et le bouton son la coupe.
 ## 8. Qualité, performance et accessibilité
 
 - **3 niveaux de qualité** (`haute`, `moyenne`, `basse`) : ombres, occlusion ambiante, halo lumineux, rendu cinéma, poussière dans la lumière et résolution. Les téléphones démarrent en `moyenne` ; si les images par seconde chutent, la qualité baisse toute seule, puis la version simple est proposée.
-- Paramètres utiles dans l'adresse : `?qualite=basse`, `?auto=0` (pas de baisse automatique), `?intro=0` (sans intro), `?pose` (animation figée), `?heure=12` (heure de l'éclairage).
+- Paramètres utiles dans l'adresse : `?qualite=basse`, `?auto=0` (pas de baisse automatique), `?intro=0` (sans intro), `?pose` (animation figée), `?heure=12` (heure du salon), `?meteo=pluie` (météo).
+- Pluie et neige sont animées par la carte graphique ; en qualité basse, il y a deux fois moins de gouttes et de flocons.
 - **Sans WebGL** (vieux appareil) : redirection automatique vers `simple.html`.
-- **Clavier** : `Entrée` ouvre la télé · `← →` changent de section · `↑ ↓` parcourent le contenu · `Entrée` ouvre un élément · `Échap` revient en arrière · `M` coupe ou remet le son. L'intro se passe avec `Échap` ou le bouton *Passer*.
+- **Clavier** : `Entrée` ouvre la télé · sur l'accueil, `← →` choisissent une vignette et `Entrée` la lance · dans une section, `← → ↑ ↓` se déplacent, `Entrée` ouvre un élément (fiche ou lien) et `↑` depuis la première ligne atteint le bouton de la section · `Échap` revient en arrière (fiche → section → accueil → salon) · `M` coupe ou remet le son. L'intro se passe avec `Échap` ou le bouton *Passer*.
 - Le contenu de la télé est lu par les lecteurs d'écran, le lien **Version simple** est toujours visible, et les animations sont réduites si le visiteur l'a demandé dans son système.
 - Poids : environ 6 Mo hors avatar (décor 3D compris).
 
