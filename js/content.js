@@ -52,23 +52,43 @@ function normalize(data) {
     langues: p.langues || [],
     centresInteret: p.centresInteret || [],
   };
-  const sections = (data.sections || []).filter(s => s && !s.masquer).map((s, i) => ({
-    id: s.id || 'section-' + (i + 1),
-    label: s.label || s.titre || 'Section',
-    titre: s.titre || s.label || '',
-    sousTitre: s.sousTitre || '',
-    icone: s.icone || 'star',
-    affichage: s.affichage || '',
-    couleurs: Array.isArray(s.couleurs) && s.couleurs.length >= 2 ? s.couleurs : DEFAULT_COLORS[i % DEFAULT_COLORS.length],
-    elements: (s.elements || []).map(e => (typeof e === 'string' ? { texte: e } : e)).filter(e => e && e.texte),
-    bouton: s.bouton && s.bouton.texte ? s.bouton : null,
-  }));
+  const sections = (data.sections || []).filter(s => s && !s.masquer).map((s, i) => {
+    const section = {
+      id: s.id || 'section-' + (i + 1),
+      label: s.label || s.titre || 'Section',
+      titre: s.titre || s.label || '',
+      sousTitre: s.sousTitre || '',
+      icone: s.icone || 'star',
+      affichage: s.affichage || '',
+      couleurs: Array.isArray(s.couleurs) && s.couleurs.length >= 2 ? s.couleurs : DEFAULT_COLORS[i % DEFAULT_COLORS.length],
+      bouton: s.bouton && s.bouton.texte ? s.bouton : null,
+    };
+    section.elements = normaliserElements(s.elements, section);
+    return section;
+  });
   return { profil, sections, reglages: data.reglages || {}, musique: data.musique || {} };
 }
 
-/** Un élément a-t-il une sous-page (détail affiché en grand) ? */
-export function hasPage(el) {
-  return !!(el.page || el.detail);
+/**
+ * Éléments d'un écran. Un élément qui contient lui-même des "elements" est un dossier (un projet, par exemple) :
+ * il s'ouvre sur son propre écran, décrit dans `dossier`. Ce qu'il ne précise pas (icône, couleurs) vient de l'écran parent.
+ */
+function normaliserElements(liste, parent) {
+  return (liste || []).map(e => (typeof e === 'string' ? { texte: e } : e)).filter(e => e && e.texte).map((e, i) => {
+    if (!Array.isArray(e.elements) || !e.elements.length) return e;
+    const dossier = {
+      id: e.id || parent.id + '-' + (i + 1),
+      label: e.texte,
+      titre: e.titre || e.texte,
+      sousTitre: e.sousTitre || '',
+      icone: e.icone || parent.icone,
+      affichage: e.affichage || '',
+      couleurs: Array.isArray(e.couleurs) && e.couleurs.length >= 2 ? e.couleurs : parent.couleurs,
+      bouton: e.bouton && e.bouton.texte ? e.bouton : null,
+    };
+    dossier.elements = normaliserElements(e.elements, dossier);
+    return { ...e, dossier };
+  });
 }
 
 /** Paragraphes du texte long d'une sous-page. */

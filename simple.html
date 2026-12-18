@@ -70,6 +70,12 @@
   ul.items li { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 20px; }
   .item-t { font-weight: 600; margin: 0; }
   .item-d { margin: 4px 0 0; color: var(--muted); font-size: 16px; }
+  .dossier-head { display: flex; gap: 14px; align-items: center; margin-bottom: 10px; }
+  .dossier-head .sec-icon { width: 46px; height: 46px; border-radius: 13px; }
+  .dossier-head .sec-icon svg { width: 24px; height: 24px; }
+  h3 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -.01em; }
+  ul.items ul.items { margin-top: 14px; }
+  ul.items ul.items li { background: var(--card2); }
   details { margin-top: 10px; }
   summary { cursor: pointer; color: #9db8ff; font-weight: 600; font-size: 15px; }
   details p { margin: 10px 0 0; }
@@ -119,7 +125,7 @@
 </footer>
 
 <script type="module">
-import { loadContent, hasPage, pageParagraphs, elementLink, resolveAction } from './js/content.js';
+import { loadContent, pageParagraphs, elementLink, resolveAction } from './js/content.js';
 import { iconPath } from './js/icons.js';
 
 const $ = id => document.getElementById(id);
@@ -170,32 +176,46 @@ try {
   if (P.liens.github) actions.append(el('a', { class: 'btn', ...linkAttrs(P.liens.github) }, svg('code'), 'GitHub'));
 
   const nav = $('nav'), main = $('contenu');
+  // bouton d'une section ou d'un dossier (rien si son action ne mène nulle part)
+  const bouton = b => {
+    const href = !b ? null : b.action === 'section' ? '#' + b.cible : resolveAction(b, P);
+    return href ? el('p', { class: 'sec-btn' }, el('a', { class: 'btn', ...linkAttrs(href) }, b.texte)) : null;
+  };
+  const memeBouton = (a, b) => !!a && !!b && a.texte === b.texte && a.action === b.action && a.cible === b.cible;
+  // un élément : son titre, son texte et sa fiche repliée ; un dossier (un projet…) affiche en plus sa pastille et ses propres éléments
+  const item = (e, parent) => {
+    const link = elementLink(e), D = e.dossier;
+    const title = link && !e.page ? el('a', linkAttrs(link.url), e.texte) : e.texte;   // sans fiche, c'est le titre qui porte le lien
+    const li = el('li', {});
+    if (D) {
+      li.append(el('div', { class: 'dossier-head' },
+        el('div', { class: 'sec-icon', style: `background:linear-gradient(135deg,${D.couleurs[0]},${D.couleurs[1]})` }, svg(D.icone, '#fff')),
+        el('div', {}, el('h3', { text: e.texte }), D.sousTitre ? el('p', { class: 'sous', text: D.sousTitre }) : null)));
+    } else li.append(el('p', { class: 'item-t' }, title));
+    if (e.detail) li.append(el('p', { class: 'item-d', text: e.detail }));
+    if (e.page) {
+      const det = el('details', {}, el('summary', { text: 'En savoir plus' }));
+      pageParagraphs(e).forEach(p => det.append(el('p', { text: p })));
+      if (e.page.image) det.append(el('img', { src: e.page.image, alt: e.page.alt || e.page.titre || e.texte, loading: 'lazy' }));
+      if (link) det.append(el('p', {}, el('a', linkAttrs(link.url), link.texte + (isExternal(link.url) ? ' ↗' : ''))));
+      li.append(det);
+    }
+    if (D) {
+      li.append(el('ul', { class: 'items' }, D.elements.map(x => item(x, D))));
+      const b = memeBouton(D.bouton, parent.bouton) ? null : bouton(D.bouton);   // inutile de répéter le bouton de l'écran parent
+      if (b) li.append(b);
+    }
+    return li;
+  };
   for (const s of sections) {
     nav.append(el('li', {}, el('a', { href: '#' + s.id, text: s.label })));
-    const items = s.elements.map(e => {
-      const link = elementLink(e);
-      const title = link && !hasPage(e) ? el('a', linkAttrs(link.url), e.texte) : e.texte;
-      const li = el('li', {}, el('p', { class: 'item-t' }, title));
-      if (e.detail) li.append(el('p', { class: 'item-d', text: e.detail }));
-      if (e.page) {
-        const det = el('details', {}, el('summary', { text: 'En savoir plus' }));
-        pageParagraphs(e).forEach(p => det.append(el('p', { text: p })));
-        if (e.page.image) det.append(el('img', { src: e.page.image, alt: e.page.alt || e.page.titre || e.texte, loading: 'lazy' }));
-        if (link) det.append(el('p', {}, el('a', linkAttrs(link.url), link.texte + (isExternal(link.url) ? ' ↗' : ''))));
-        li.append(det);
-      }
-      return li;
-    });
     const sec = el('section', { id: s.id, 'aria-labelledby': 'h-' + s.id },
       el('div', { class: 'sec-head' },
         el('div', { class: 'sec-icon', style: `background:linear-gradient(135deg,${s.couleurs[0]},${s.couleurs[1]})` }, svg(s.icone, '#fff')),
         el('div', {}, el('h2', { id: 'h-' + s.id, text: s.titre }), s.sousTitre ? el('p', { class: 'sous', text: s.sousTitre }) : null)),
-      el('ul', { class: 'items' }, items));
-    if (s.bouton) {
-      const b = s.bouton;
-      const href = b.action === 'section' ? '#' + b.cible : resolveAction(b, P);
-      if (href) sec.append(el('p', { class: 'sec-btn' }, el('a', { class: 'btn', ...linkAttrs(href) }, b.texte)));
-    }
+      el('ul', { class: 'items' }, s.elements.map(e => item(e, s))));
+    const b = bouton(s.bouton);
+    if (b) sec.append(b);
     main.append(sec);
   }
 

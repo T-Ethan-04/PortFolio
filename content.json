@@ -3,9 +3,10 @@
     "C'est le SEUL fichier à modifier pour changer le contenu du portfolio (version 3D et version simple).",
     "Modifie uniquement les textes entre guillemets. Tout ce qui est entre [crochets] est à compléter.",
     "Ajouter une section : copie un bloc complet de 'sections' (de { à }), colle-le, change son 'id'. Retirer : supprime le bloc (ou ajoute \"masquer\": true).",
-    "Chaque élément : { \"texte\": obligatoire, \"detail\": texte affiché sous le titre, \"lien\": adresse ouverte au clic, \"page\": fiche qui s'ouvre en grand (voir Projets) }.",
+    "Chaque élément : { \"texte\": obligatoire, \"detail\": texte affiché sous le titre, \"lien\": adresse ouverte au clic (site, PDF, vidéo…), \"texteLien\": texte écrit sur la carte à la place de « Ouvrir le lien », \"page\": fiche qui s'ouvre en grand (voir Projets) }.",
     "Sur la télé, chaque section s'ouvre sur son propre écran. \"affichage\" choisit sa mise en page : \"profil\" (carte d'identité + points clés), \"cartes\" (grandes cartes, utilisé par défaut), \"etiquettes\" (le détail est découpé en étiquettes à chaque « · »), \"frise\" (frise chronologique : la date est la fin du texte, après le dernier « · »), \"contact\" (grandes touches : email, lien, PDF).",
     "Sous-page : \"page\": { \"titre\", \"texte\" (liste de paragraphes), \"image\": \"assets/images/fichier.jpg\", \"lien\": { \"texte\", \"url\" } }. Tout est facultatif.",
+    "Projet qui a son propre écran : un élément qui contient lui-même des \"elements\" se lance comme une section et s'ouvre sur son écran (voir « Hackathon Brauman & K » dans Projets). Il accepte aussi \"sousTitre\", \"icone\", \"couleurs\" et \"bouton\".",
     "Bouton de section : \"action\" = \"lien\" (avec \"cible\": adresse), \"cv\" (ouvre le PDF), \"email\" (ouvre la messagerie) ou \"section\" (avec \"cible\": id d'une section).",
     "Icônes disponibles : user, route, school, briefcase, folder, star, file, mail, code, chart, trophy, heart, globe, link, book, gamepad, phone, bulb.",
     "Photo de profil (facultatif) : mets le chemin d'une image carrée dans profil.photo, ex. \"assets/images/photo.jpg\" ; sinon tes initiales s'affichent.",
@@ -68,7 +69,88 @@
       "icone": "folder",
       "affichage": "cartes",
       "couleurs": ["#ff7a45", "#ff3d77"],
-      "elements": [],
+      "elements": [
+        {
+          "id": "hackathon",
+          "texte": "Hackathon Brauman & K",
+          "sousTitre": "Radar · mon premier hackathon, en cinq jours",
+          "detail": "En cinq jours, notre équipe de quatre étudiants a construit Radar : une application qui rassemble tout le stock de logements dans une seule base, et un copilote IA qui aide le conseiller à trouver les bons biens pour chaque client.",
+          "icone": "trophy",
+          "couleurs": ["#16307a", "#3d8bff"],
+          "elements": [
+            {
+              "texte": "Radar, un copilote pour conseillers immobiliers",
+              "detail": "Hackathon Eugenia School × Brauman & K · novembre 2026 · retenus parmi 5 équipes sur 10 pour pitcher devant le jury",
+              "page": {
+                "titre": "Radar · le projet",
+                "texte": [
+                  "Brauman & K accompagne des particuliers qui investissent dans l'immobilier neuf. Leur problème : quand un conseiller propose trois logements et qu'un concurrent en propose cinq, le client part chez le concurrent. Les logements existent, mais l'information est dispersée entre des dizaines de promoteurs.",
+                  "En cinq jours, notre équipe de quatre étudiants a construit Radar : une application qui rassemble tout le stock de logements dans une seule base, et un copilote IA qui aide le conseiller à trouver les bons biens pour chaque client.",
+                  "Sur dix équipes, cinq ont été retenues pour présenter leur projet devant le jury et Brauman & K. La nôtre en faisait partie."
+                ],
+                "image": "assets/images/hackathon/diapo_03.jpg",
+                "alt": "Diapositive du pitch : Brauman propose 3 biens, le concurrent en propose 5"
+              }
+            },
+            {
+              "texte": "Mon rôle : réunir toutes les données",
+              "detail": "Environ 200 000 lots réunis dans une seule base, à partir de plus de 100 sources",
+              "page": {
+                "titre": "Mon rôle : les données",
+                "texte": [
+                  "Dans l'équipe, je m'occupais des données. Sans un stock complet et fiable, le copilote n'a rien de bon à proposer.",
+                  "Avec l'aide d'outils d'IA, j'ai écrit les programmes Python qui récupèrent les logements auprès des sources partenaires de l'entreprise : plus de 100 sources au total, toujours en lecture seule et avec l'accord de Brauman & K.",
+                  "En tout, j'ai réuni environ 200 000 lots (logements, parkings, caves).",
+                  "J'ai ensuite fusionné ces données avec celles déjà présentes dans le logiciel de l'entreprise, retiré les doublons et tout contrôlé avant l'import dans la base de l'application. Résultat : près de 50 000 logements proposables par les conseillers.",
+                  "Rien n'est effacé : les doublons et les logements vendus sont simplement cachés, pour pouvoir revenir en arrière à tout moment."
+                ],
+                "image": "assets/images/hackathon/diapo_08.jpg",
+                "alt": "Diapositive du pitch : un copilote IA entouré de six programmes"
+              }
+            },
+            {
+              "texte": "La semaine en quatre temps",
+              "detail": "Découvrir, tout recommencer, importer, présenter",
+              "page": {
+                "titre": "La semaine en quatre temps",
+                "texte": [
+                  "Lundi : découverte du sujet et de l'entreprise. Pour un premier hackathon, il faut comprendre très vite comment tout s'organise.",
+                  "Mercredi : de nouvelles sources de données arrivent en milieu de semaine. Il faut reprendre toute la collecte de zéro, avec deux jours devant nous.",
+                  "Jeudi : les données sont assemblées, vérifiées, puis importées dans la base de l'application.",
+                  "Vendredi : après quatre nuits très courtes, toutes celles de la semaine, les délais sont tenus et nous pitchons devant le jury."
+                ]
+              }
+            },
+            {
+              "texte": "Ce que j'en retiens",
+              "detail": "Mon premier hackathon : apprendre vite, s'organiser sous pression, travailler en équipe",
+              "page": {
+                "titre": "Ce que j'en retiens",
+                "texte": [
+                  "C'était mon premier hackathon, trois mois après mon entrée directe en deuxième année. J'y suis arrivé sans savoir comment ça fonctionnait.",
+                  "J'ai appris à organiser une collecte de données à grande échelle, à vérifier chaque chiffre avant de l'annoncer, et à piloter des outils d'IA sur un vrai projet.",
+                  "J'ai aussi beaucoup appris de mes coéquipiers, en particulier de celui qui avait déjà de l'expérience : le regarder travailler vite et bien a été la meilleure école.",
+                  "Ce que je ferais autrement : fixer dès le premier jour la liste précise de ce qu'il faut collecter. Pressé par le temps, j'ai par exemple oublié les photos des logements."
+                ],
+                "image": "assets/images/hackathon/diapo_01.jpg",
+                "alt": "Première diapositive du pitch : Radar, hackathon Eugenia × Brauman & K"
+              }
+            },
+            {
+              "texte": "Le pitch final",
+              "detail": "Présenté à quatre devant le jury · ma partie : les coûts, les données et le respect de la loi",
+              "lien": "assets/pitch-radar.pdf"
+            },
+            {
+              "texte": "La vidéo du produit",
+              "detail": "Une minute de démonstration de notre application, de l'entretien avec le client à la sélection des logements",
+              "lien": "assets/demo-radar.mp4",
+              "texteLien": "Regarder la vidéo"
+            }
+          ],
+          "bouton": { "texte": "Voir un extrait du pitch", "action": "lien", "cible": "assets/pitch-radar.pdf" }
+        }
+      ],
       "bouton": { "texte": "Me contacter", "action": "section", "cible": "contact" }
     },
     {
