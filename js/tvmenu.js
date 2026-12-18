@@ -14,6 +14,10 @@
 //         "contact"     grandes touches (email, LinkedIn, CV…)
 //   3. FICHE : un élément qui a une "page" s'ouvre en grand (texte, image, lien).
 //
+//  Un élément qui contient lui-même des "elements" est un DOSSIER (un projet,
+//  par exemple) : il se lance comme une section et s'ouvre sur son propre écran,
+//  à l'intérieur de la section. Échap remonte d'un niveau.
+//
 //  • L'interface est dessinée sur un canvas 1920×1080 transparent ; le fond
 //    animé (vagues de lumière, scintillements) est calculé par un shader.
 //  • Toutes les données viennent de content.json.
@@ -77,10 +81,12 @@ export class TVMenu {
     this.offset = 0;                 // première vignette visible (défilement)
     this.vue = 'accueil';            // 'accueil' | 'section'
     this.ouverte = this.sel;         // section lancée
+    this.pile = [];                  // dossiers ouverts dans la section, du premier au plus profond
     this.focus = 'elements';         // dans une section : 'elements' | 'bouton'
     this.item = 0;                   // élément focalisé
     this.cols = 1;                   // colonnes de la mise en page affichée (navigation ← →)
     this.cadres = [];                // emplacement des éléments (pour le défilement)
+    this.pastilles = [];             // emplacement de la pastille des dossiers (départ de leur lancement)
     this.coupes = new Set();         // éléments dont le texte ne tient pas : ils s'ouvrent en fiche
     this.cadresVignettes = [];       // emplacement des vignettes (départ de l'animation de lancement)
     this.cadreBouton = null;
@@ -110,8 +116,11 @@ export class TVMenu {
   /** Section sélectionnée sur l'accueil (c'est aussi celle qui est ouverte). */
   get section() { return this.sections[this.sel]; }
 
-  setSectionColors(immediate) {
-    const s = this.section;
+  /** Écran affiché quand une section est lancée : la section, ou le dossier ouvert à l'intérieur. */
+  get ecran() { return this.pile.length ? this.pile[this.pile.length - 1].ecran : this.sections[this.ouverte]; }
+
+  /** Le fond de la télé et l'ambiance du salon prennent les couleurs de l'écran `s`. */
+  setSectionColors(immediate, s = this.section) {
     if (!s) return;
     this.targetA.set(s.couleurs[0]); this.targetB.set(s.couleurs[1]);
     if (immediate) { this.uniforms.uColA.value.copy(this.targetA); this.uniforms.uColB.value.copy(this.targetB); }
@@ -299,7 +308,7 @@ export class TVMenu {
   drawTransition() {
     const g = this.g, T = this.trans, p = clamp01(T.p);
     if (T.type === 'ouvre') {
-      const s = this.sections[T.section], o = T.origine;
+      const s = T.ecran, o = T.origine;
       // l'écran de départ s'efface
       const a0 = 1 - smooth(0, 0.28, p);
       if (a0 > 0.01) { g.globalAlpha = a0; g.drawImage(this.cliche, 0, 0); }
@@ -328,14 +337,18 @@ export class TVMenu {
       const aC = smooth(0.64, 1, p);
       if (aC > 0.01) { g.save(); g.translate(0, (1 - aC) * 34); this.base = aC; this.a(); this.drawSection(); g.restore(); }
     } else {
-      // retour à l'accueil : la section recule et s'efface, l'accueil revient
+      // retour en arrière : l'écran qu'on quitte recule et s'efface, le précédent revient (l'accueil, ou l'écran d'où venait le dossier)
       const a0 = 1 - smooth(0, 0.6, p), k = 1 - 0.05 * smooth(0, 1, p);
       if (a0 > 0.01) {
         g.save(); g.translate(W / 2, H / 2); g.scale(k, k); g.translate(-W / 2, -H / 2);
         g.globalAlpha = a0; g.drawImage(this.cliche, 0, 0); g.restore();
       }
       const a1 = smooth(0.25, 1, p);
-      if (a1 > 0.01) { g.save(); g.translate(0, (1 - a1) * -16); this.base = a1; this.a(); this.drawHome(); g.restore(); }
+      if (a1 > 0.01) {
+        g.save(); g.translate(0, (1 - a1) * -16); this.base = a1; this.a();
+        if (T.vers === 'section') this.drawSection(); else this.drawHome();
+        g.restore();
+      }
     }
   }
 
@@ -356,7 +369,7 @@ export class TVMenu {
   }
 
   drawSection() {
-    const g = this.g, s = this.sections[this.ouverte];
+    const g = this.g, s = this.ecran;
     if (!s) return;
     g.save();
     g.translate(0, (1 - this.fade) * 22);
@@ -364,7 +377,7 @@ export class TVMenu {
     this.drawSectionHeader(s);
 
     // contenu (défile si tout ne tient pas à l'écran)
-    this.cadres = []; this.coupes = new Set();
+    this.cadres = []; this.pastilles = []; this.coupes = new Set();
     g.save();
     g.beginPath(); g.rect(0, ZONE.y - 14, W, ZONE.h + 28); g.clip();
     g.translate(0, -this.defil);
@@ -392,13 +405,13 @@ export class TVMenu {
     }
     this.base = base;
     g.restore();
-    this.drawFooter((this.defilMax > 0 ? '↑ ↓ Défiler     ' : '') + '✕ Ouvrir     ○ Accueil     ← → ↑ ↓ Se déplacer');
+    this.drawFooter((this.defilMax > 0 ? '↑ ↓ Défiler     ' : '') + '✕ Ouvrir     ○ ' + (this.pile.length ? 'Retour' : 'Accueil') + '     ← → ↑ ↓ Se déplacer');
   }
 
-  /** En-tête d'une section : retour à l'accueil, pastille, titre, bouton de la section. */
+  /** En-tête d'un écran (section ou dossier) : flèche de retour, pastille, titre, bouton de l'écran. */
   drawSectionHeader(s) {
     const g = this.g;
-    // retour à l'accueil
+    // retour d'un niveau : vers l'accueil, ou vers l'écran d'où vient le dossier
     const hov = this.isHover('accueil', 0);
     g.fillStyle = hov ? 'rgba(255,255,255,.3)' : 'rgba(10,20,50,.5)';
     g.beginPath(); g.arc(110, 205, 31, 0, 7); g.fill();
@@ -444,8 +457,9 @@ export class TVMenu {
 
   aLeFocus(i) { return this.focus === 'elements' && this.item === i && !this.detail; }
 
-  /** Ce que fait Entrée sur un élément : 'fiche', 'lien', 'suite' (texte coupé) ou null. */
+  /** Ce que fait Entrée sur un élément : 'dossier', 'fiche', 'lien', 'suite' (texte coupé) ou null. */
   actionDe(el, i) {
+    if (el.dossier) return 'dossier';
     if (el.page) return 'fiche';
     if (elementLink(el)) return 'lien';
     return this.coupes.has(i) ? 'suite' : null;
@@ -560,6 +574,7 @@ export class TVMenu {
     s.elements.forEach((el, i) => {
       const x = ZONE.x + (i % cols) * (w + gap), y = ZONE.y + Math.floor(i / cols) * (h + gap);
       this.fondCarte(x, y, w, h, this.aLeFocus(i));
+      if (el.dossier) { this.carteDossier(el, i, x, y, w, h); this.zoneItem(i, x, y, w, h); return; }
       g.fillStyle = accent; rr(g, x + 36, y + 42, 6, 40, 3); g.fill();
       g.fillStyle = '#fff'; g.font = font(700, 36);
       const tl = clampLines(wrap(g, el.texte, w - 116), 2);
@@ -578,11 +593,55 @@ export class TVMenu {
       const action = this.actionDe(el, i);
       if (action) {
         g.fillStyle = this.aLeFocus(i) ? '#fff' : accent; g.font = font(600, 25);
-        g.fillText({ fiche: 'Ouvrir la fiche  ›', lien: 'Ouvrir le lien  ↗', suite: 'Lire la suite  ›' }[action], x + 46, y + h - 42);
+        const libelle = action === 'lien' ? elementLink(el).texte + '  ↗'   // « texteLien » de l'élément, sinon « Ouvrir le lien »
+          : { fiche: 'Ouvrir la fiche  ›', suite: 'Lire la suite  ›' }[action];
+        g.fillText(libelle, x + 46, y + h - 42);
       }
       this.zoneItem(i, x, y, w, h);
     });
     return rows * h + (rows - 1) * gap;
+  }
+
+  /** Carte d'un dossier : sa pastille (son icône sur son dégradé, comme une vignette de l'accueil), son nom, sa phrase et son texte. */
+  carteDossier(el, i, x, y, w, h) {
+    const g = this.g, D = el.dossier, accent = this.teinte(D);
+    const large = w >= 800;   // la pastille se place à gauche du texte s'il y a la place, sinon au-dessus
+    const t = large ? Math.min(h - 88, Math.round(w * 0.26)) : 84;
+    const px = x + (large ? 44 : 36), py = y + (large ? 44 : 34), r = Math.round(t * 0.2), ech = t / (large ? 60 : 44);
+    const pg = g.createLinearGradient(px, py, px + t, py + t);
+    pg.addColorStop(0, D.couleurs[0]); pg.addColorStop(1, D.couleurs[1]);
+    g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 30; g.shadowOffsetY = 10;
+    g.fillStyle = pg; rr(g, px, py, t, t, r); g.fill(); g.restore();
+    const reflet = g.createLinearGradient(px, py, px, py + t * 0.6);
+    reflet.addColorStop(0, 'rgba(255,255,255,.2)'); reflet.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = reflet; rr(g, px, py, t, t, r); g.fill();
+    drawIcon(g, D.icone, px + t / 2, py + t / 2, ech, large ? 1.5 : 1.7, '#fff');
+    this.pastilles[i] = { x: px, y: py, w: t, h: t, r, icone: ech };
+
+    // le nom : aligné sur le haut de la pastille (grande carte), ou centré sur elle (petite carte)
+    const x0 = px + t + (large ? 48 : 22), wT = x + w - (large ? 50 : 36) - x0;
+    const fT = w >= 1200 ? 46 : large ? 38 : 32, lhT = fT + 10, cap = Math.round(fT * 0.36);   // cap : demi-hauteur d'une majuscule
+    g.fillStyle = '#fff'; g.font = font(700, fT);
+    const tl = clampLines(wrap(g, el.texte, wT), 2);
+    const c0 = large ? py + cap : py + t / 2 - (tl.length - 1) * lhT / 2;
+    tl.forEach((l, k) => g.fillText(ellipsize(g, l, wT), x0, c0 + k * lhT));
+    // puis la phrase du dossier (en couleur) et son texte : à droite de la pastille, ou dessous
+    const xc = large ? x0 : x + 40, wc = large ? wT : w - 80;
+    const pied = large ? py + t - 9 : y + h - 42;   // « Ouvrir » : posé sur le bas de la pastille, ou au pied de la carte comme sur les autres
+    let ty = large ? c0 + (tl.length - 1) * lhT + cap + 24 : py + t + 22;
+    if (D.sousTitre) {
+      const fS = large ? 28 : 25, lhS = fS + 9;
+      g.fillStyle = accent; g.font = font(500, fS);
+      const sl = clampLines(wrap(g, D.sousTitre, wc), large ? 2 : 1);
+      sl.forEach((l, k) => g.fillText(ellipsize(g, l, wc), xc, ty + lhS / 2 + k * lhS));
+      ty += sl.length * lhS + 10;
+    }
+    g.font = font(400, 27);
+    const lignes = wrap(g, el.detail || '', wc), max = Math.floor((pied - 28 - ty) / 39);
+    g.fillStyle = '#dbe5ff';
+    if (max >= 1) clampLines(lignes, max).forEach((l, k) => g.fillText(l, xc, ty + 20 + k * 39));
+    g.fillStyle = this.aLeFocus(i) ? '#fff' : accent; g.font = font(600, 25);
+    g.fillText('Ouvrir  ›', xc, pied);
   }
 
   // ---------- "etiquettes" : un titre et ses étiquettes (le détail est découpé aux « · ») ----------
@@ -867,7 +926,7 @@ export class TVMenu {
   }
 
   keySection(key) {
-    const s = this.sections[this.ouverte], n = s.elements.length, cols = Math.max(1, this.cols);
+    const s = this.ecran, n = s.elements.length, cols = Math.max(1, this.cols);
     const surElements = this.focus === 'elements';
     switch (key) {
       case 'ArrowRight':
@@ -896,7 +955,7 @@ export class TVMenu {
         return true;
       case 'Home': if (n) this.setFocus('elements', 0); return true;
       case 'End': if (n) this.setFocus('elements', n - 1); return true;
-      case 'Escape': case 'Backspace': this.fermerSection(); return true;
+      case 'Escape': case 'Backspace': this.retour(); return true;
     }
     return false;
   }
@@ -934,7 +993,7 @@ export class TVMenu {
     if (!r) return false;
     if (r.kind === 'item') {   // dans une section, le focus suit la souris
       if (this.focus !== 'elements' || this.item !== r.index) { this.focus = 'elements'; this.item = r.index; this.dirty = true; }
-      return !!this.actionDe(this.sections[this.ouverte].elements[r.index], r.index);
+      return !!this.actionDe(this.ecran.elements[r.index], r.index);
     }
     return true;
   }
@@ -948,7 +1007,7 @@ export class TVMenu {
       case 'lancer': this.lancer(); break;
       case 'prev': this.moveSection(-1); break;
       case 'next': this.moveSection(1); break;
-      case 'accueil': this.fermerSection(); break;
+      case 'accueil': this.retour(); break;
       case 'item': this.focus = 'elements'; this.item = r.index; this.dirty = true; this.activateItem(r.index, true); break;
       case 'bouton': this.focus = 'bouton'; this.dirty = true; this.activateButton(); break;
       case 'dlink': case 'dback': this.activateDetailButton(this.detail.buttons.find(b => b.kind === r.kind)); break;
@@ -984,11 +1043,11 @@ export class TVMenu {
     const s = this.sections[i];
     if (!s || this.trans) return;
     const o = origine || this.cadresVignettes[i] || { x: W / 2 - 150, y: H / 2 - 150, w: 300, h: 300, r: 26, icone: 5 };
-    this.transition('ouvre', { section: i, origine: o, fin: () => { this.dirty = true; this.annoncerSection(); } });
-    this.sel = i; this.ouverte = i; this.vue = 'section';
+    this.sel = i; this.ouverte = i; this.vue = 'section'; this.pile = [];
     this.item = 0; this.focus = s.elements.length ? 'elements' : 'bouton';
     this.detail = null; this.hover = null; this.fade = 1;
     this.defil = this.defilCible = 0; this.suivre = false;
+    this.transition('ouvre', { ecran: s, origine: o, fin: () => { this.dirty = true; this.annoncerSection(); } });
     this.setSectionColors();
     this.onSound('launch');
     this.dirty = true;
@@ -999,22 +1058,59 @@ export class TVMenu {
     if (this.vue !== 'section' || this.trans) return;
     const s = this.section;
     this.transition('ferme', { fin: () => { this.dirty = true; } });
+    if (this.pile.length) { this.pile = []; this.setSectionColors(); }
     this.vue = 'accueil'; this.detail = null; this.hover = null; this.focus = 'elements'; this.fade = 1;
     this.onSound('back');
     this.dirty = true;
     this.onAnnounce(`Accueil. ${s.label} (${this.sel + 1} sur ${this.sections.length}). Flèches gauche et droite pour choisir, Entrée pour ouvrir.`);
   }
 
+  /** Ouvre un dossier (un projet…) : sa pastille grandit et remplit l'écran, comme une vignette de l'accueil. */
+  ouvrirDossier(i) {
+    const el = this.ecran.elements[i], D = el && el.dossier;
+    if (!D || this.trans) return;
+    const p = this.pastilles[i] || this.cadres[i];
+    const o = p ? { r: 24, icone: 2, ...p, y: p.y - this.defil } : { x: W / 2 - 150, y: H / 2 - 150, w: 300, h: 300, r: 26, icone: 5 };
+    this.pile.push({ ecran: D, item: i, defil: this.defilCible });   // de quoi retrouver l'écran d'où l'on vient
+    this.item = 0; this.focus = D.elements.length ? 'elements' : 'bouton';
+    this.detail = null; this.hover = null; this.fade = 1;
+    this.defil = this.defilCible = 0; this.suivre = false;
+    this.transition('ouvre', { ecran: D, origine: o, fin: () => { this.dirty = true; this.annoncerSection(); } });
+    this.setSectionColors(false, D);
+    this.onSound('launch');
+    this.dirty = true;
+  }
+
+  /** Referme le dossier affiché et revient à l'écran d'où il vient, sur la carte qui l'a ouvert. */
+  fermerDossier() {
+    if (!this.pile.length || this.trans) return;
+    this.transition('ferme', { vers: 'section', fin: () => { this.dirty = true; } });
+    const d = this.pile.pop(), s = this.ecran;
+    this.item = d.item; this.focus = 'elements';
+    this.detail = null; this.hover = null; this.fade = 1;
+    this.defil = this.defilCible = d.defil; this.suivre = true;
+    this.setSectionColors(false, s);
+    this.onSound('back');
+    this.dirty = true;
+    this.onAnnounce(`Retour à ${s.label}. ${d.ecran.label}. Entrée pour ouvrir.`);
+  }
+
+  /** Remonte d'un niveau : du dossier vers l'écran d'où il vient, sinon de la section vers l'accueil. */
+  retour() {
+    if (this.pile.length) this.fermerDossier(); else this.fermerSection();
+  }
+
   /** Ouvre directement une section (bouton « Me contacter », « Voir mes projets »…). */
   goToSection(id) {
     const i = this.sections.findIndex(s => s.id === id);
-    if (i < 0 || (this.vue === 'section' && i === this.ouverte)) return;
+    if (i < 0 || (this.vue === 'section' && i === this.ouverte && !this.pile.length)) return;
     this.lancer(i, this.vue === 'section' ? this.cadreBouton : null);
   }
 
   annoncerSection() {
-    const s = this.sections[this.ouverte], n = s.elements.length;
-    this.onAnnounce(`${s.label}. ${s.titre}. ${s.sousTitre}. ${n} élément${n > 1 ? 's' : ''}. Flèches pour lire, Échap pour revenir à l'accueil.`);
+    const s = this.ecran, n = s.elements.length;
+    const noms = [s.label, s.titre, s.sousTitre].filter((t, k, a) => t && a.indexOf(t) === k).join('. ');
+    this.onAnnounce(`${noms}. ${n} élément${n > 1 ? 's' : ''}. Flèches pour lire, Échap pour revenir ${this.pile.length ? 'en arrière' : "à l'accueil"}.`);
   }
 
   setFocus(focus, item = this.item, silent = false) {
@@ -1022,33 +1118,35 @@ export class TVMenu {
     this.suivre = true; this.dirty = true;
     if (focus === 'bouton') this.defilCible = 0;
     if (!silent) this.onSound('focus');
-    const s = this.sections[this.ouverte];
+    const s = this.ecran;
     if (focus === 'elements') {
       const el = s.elements[item];
       if (!el) return;
       const action = this.actionDe(el, item);
-      this.onAnnounce(`${el.texte}. ${el.detail || ''} ${action === 'lien' ? 'Entrée pour ouvrir le lien.' : action ? 'Entrée pour ouvrir la fiche.' : ''}`);
+      const aide = { dossier: 'Entrée pour ouvrir.', lien: 'Entrée pour ouvrir le lien.', fiche: 'Entrée pour ouvrir la fiche.', suite: 'Entrée pour ouvrir la fiche.' }[action] || '';
+      this.onAnnounce(`${el.texte}. ${el.detail || ''} ${aide}`);
     } else if (s.bouton) this.onAnnounce(`Bouton : ${s.bouton.texte}`);
   }
 
   activateItem(i, silent = false) {
-    const el = this.sections[this.ouverte].elements[i];
+    const el = this.ecran.elements[i];
     if (!el) return;
     const action = this.actionDe(el, i);
-    if (action === 'lien') { this.onSound('open'); this.onAction({ type: 'url', url: elementLink(el).url }); }
+    if (action === 'dossier') this.ouvrirDossier(i);
+    else if (action === 'lien') { this.onSound('open'); this.onAction({ type: 'url', url: elementLink(el).url }); }
     else if (action) this.openDetail(el);
     else if (!silent) this.onSound('limit');
   }
 
   activateButton() {
-    const b = this.sections[this.ouverte].bouton;
+    const b = this.ecran.bouton;
     if (!b) return;
     if (b.action === 'section') this.goToSection(b.cible);
     else { this.onSound('open'); this.onAction({ type: 'bouton', bouton: b }); }
   }
 
   openDetail(el) {
-    this.detail = { el, section: this.sections[this.ouverte], scroll: 0, maxScroll: 0, btn: 0, buttons: [] };
+    this.detail = { el, section: this.ecran, scroll: 0, maxScroll: 0, btn: 0, buttons: [] };
     this.hover = null; this.fade = 0; this.dirty = true;
     this.onSound('open');
     const paras = pageParagraphs(el).join(' ');
@@ -1058,7 +1156,7 @@ export class TVMenu {
   closeDetail() {
     this.detail = null; this.hover = null; this.fade = 0; this.dirty = true;
     this.onSound('back');
-    this.onAnnounce('Retour à la section ' + this.sections[this.ouverte].label);
+    this.onAnnounce((this.pile.length ? 'Retour à ' : 'Retour à la section ') + this.ecran.label);
   }
 
   activateDetailButton(b) {
