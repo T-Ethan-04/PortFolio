@@ -101,8 +101,8 @@
                   "Dans l'équipe, je m'occupais des données. Sans un stock complet et fiable, le copilote n'a rien de bon à proposer.",
                   "Avec l'aide d'outils d'IA, j'ai écrit les programmes Python qui récupèrent les logements auprès des sources partenaires de l'entreprise : plus de 100 sources au total, toujours en lecture seule et avec l'accord de Brauman & K.",
                   "En tout, j'ai réuni environ 200 000 lots (logements, parkings, caves).",
-                  "J'ai ensuite fusionné ces données avec celles déjà présentes dans le logiciel de l'entreprise, retiré les doublons et tout contrôlé avant l'import dans la base de l'application. Résultat : près de 50 000 logements proposables par les conseillers.",
-                  "Rien n'est effacé : les doublons et les logements vendus sont simplement cachés, pour pouvoir revenir en arrière à tout moment."
+                  "J'ai ensuite fusionné ces données avec celles déjà présentes dans le logiciel de l'entreprise, puis tout nettoyé et contrôlé avant l'import dans la base de l'application. Résultat : sur ces 200 000 lots nettoyés, l'application en propose 50 000 aux conseillers, les plus pertinents.",
+                  "Rien n'est effacé : les lots non proposés restent dans la base, pour pouvoir revenir en arrière à tout moment."
                 ],
                 "image": "assets/images/hackathon/diapo_08.jpg",
                 "alt": "Diapositive du pitch : un copilote IA entouré de six programmes"
