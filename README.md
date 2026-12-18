@@ -9,7 +9,8 @@ Une **version simple** (`simple.html`), lisible partout et bien référencée, e
 /content.json        ← TOUT le texte du portfolio (le seul fichier à modifier au quotidien)
 /js/main.js          chargement, caméra, intro, clavier/souris, qualité
 /js/scene.js         le salon (meubles, lumières, ambiance) + ressources 3D
-/js/avatar.js        l'avatar, sa pose assise (objet POSE) et la manette
+/js/avatar.js        l'avatar, sa pose assise (objet POSE), son visage (objet VISAGE) et la manette
+/js/cheveux.js       la coupe de cheveux de l'avatar (objet COUPE)
 /js/tvmenu.js        le menu de la télé : accueil en vignettes, écran de chaque section (réglages dans l'objet MENU)
 /js/sound.js         les sons d'interface (synthétisés, aucun fichier audio)
 /js/effects.js       le rendu « cinéma » (vignettage, grain)
@@ -217,6 +218,8 @@ La hauteur d'assise et la distance au dossier sont **détectées automatiquement
 **La manette** (`js/manette.js`, forme dans `js/manette_forme.js`) est un design original : coque lisse générée à partir d'une forme mathématique (`assets/models/manette.glb`), joysticks qui s'inclinent sous les pouces, gâchettes qui s'enfoncent sous les index, anneau lumineux à la couleur de la section. Couleurs dans l'objet `MANETTE`. La même forme sert à poser chaque doigt exactement sur la surface.
 
 **Le rendu de la peau** (`RENDU_PEAU` dans `js/avatar.js`) : lumière diffusée sous la peau (ombres douces et chaudes), pores, léger film brillant, duvet, silhouettes arrondies (subdivision). **Les yeux** (`RENDU_YEUX`) : cornée qui accroche les reflets, clignements naturels, petits mouvements du regard.
+**Les cheveux** (`js/cheveux.js`, objet `COUPE`) : une vraie coupe en volume, mi-long dégradé. Environ 13 000 mèches sont posées sur le crâne : longues et coiffées vers l'arrière sur le dessus, courtes et dégradées sur les côtés et la nuque, sans pattes devant les oreilles (la photo de la tête est retouchée au chargement : la peau voisine remplace les cheveux peints à cet endroit). Derrière la tête, les cheveux raccourcissent régulièrement du dessus jusqu'à la nuque (pas de « marche ») et descendent un peu plus bas au milieu ; tout en bas, on voit la coupe courte et la nuque naturelle de la photo, ombrée sous les cheveux longs pour que le passage des mèches à la photo ne se voie pas. Tout se règle dans `COUPE` : longueurs (`devant`, `dessus`, `couronne`, `cotes`…), hauteur du dégradé (`ligne`), arrière de la tête (`dosHaut`, `dosBas`, `creuxNuque`, `nuque`, `nuqueFondu`, `calmeDos`), dégradé vers la photo (`photo`, `degrade`, `ombre`), `pattes` (`null` pour les garder), couleur (`clarte`, `gris`), reflet (`reflet`), nombre de mèches (`brins`). Si la coupe ne peut pas être créée (autre avatar, image illisible), les mèches du fichier restent en place (`RENDU_CHEVEUX`).
+**Le visage** (`VISAGE` dans `js/avatar.js`) : léger sourire, paupières détendues, sourcils desserrés (0 partout = le visage du fichier). Au lancement, l'avatar regarde le visiteur un instant, puis retourne à son écran : part de la tête et des yeux dans `VISAGE.accueil`, instants dans `INTRO.regard` (`js/main.js`).
 
 Si ton fichier GLB contient des animations, un menu **Animation** apparaît en haut à droite pour les essayer.
 Si l'avatar n'apparaît pas alors que `avatar.glb` est bien présent, ouvre la console du navigateur (F12) : la liste des os trouvés y est affichée.
@@ -329,6 +332,7 @@ La musique baisse quand on navigue dans la télé, et le bouton son la coupe.
 ## 8. Qualité, performance et accessibilité
 
 - **3 niveaux de qualité** (`haute`, `moyenne`, `basse`) : ombres, occlusion ambiante, halo lumineux, rendu cinéma, poussière dans la lumière et résolution. Les téléphones démarrent en `moyenne` ; si les images par seconde chutent, la qualité baisse toute seule, puis la version simple est proposée.
+- **Image fine** : en qualité `haute`, le salon est calculé à la pleine finesse de l'écran (réglage `pixelRatio` dans `js/main.js`, 2 pixels par point au maximum) et ses contours sont lissés (`msaa`). Seul le dessin du salon est lissé, pas chaque effet (`PasseScene` dans `js/effects.js`) : la carte graphique travaille moins qu'avant pour une image plus nette.
 - **Menu net** : quand la télé est en plein écran, l'image est calculée plus finement et le menu est dessiné à la taille exacte qu'il occupe à l'écran (réglages `pixelRatioTV` dans `js/main.js`). Si l'ordinateur peine, c'est ce réglage qui est abandonné en premier, avant toute baisse de qualité.
 - Paramètres utiles dans l'adresse : `?qualite=basse`, `?auto=0` (pas de baisse automatique), `?intro=0` (sans intro), `?pose` (animation figée), `?heure=12` (heure du salon), `?meteo=pluie` (météo).
 - Pluie et neige sont animées par la carte graphique ; en qualité basse, il y a deux fois moins de gouttes et de flocons.
