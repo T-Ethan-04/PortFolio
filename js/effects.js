@@ -1,9 +1,46 @@
 // =====================================================================
 //  effects.js — Rendu "cinéma" : vignettage, grain, aberration
 //  chromatique légère sur les bords. Très peu coûteux (une seule passe).
+//  Et le dessin du salon avec lissage des contours (PasseScene).
 // =====================================================================
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { CopyShader } from 'three/addons/shaders/CopyShader.js';
+
+// ---------------------------------------------------------------------
+//  Dessin du salon, contours lissés (MSAA). Seule cette étape a besoin du
+//  lissage : le salon est donc dessiné dans son propre tampon lissé, puis
+//  recopié dans la chaîne d'effets, qui travaille sans lissage. (Avant,
+//  chaque effet repassait par un tampon lissé : du travail perdu pour la
+//  carte graphique.) Le temps gagné sert à calculer l'image à la pleine
+//  finesse de l'écran.
+// ---------------------------------------------------------------------
+export class PasseScene extends RenderPass {
+  constructor(scene, camera) {
+    super(scene, camera);
+    this.cible = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 0 });
+    this.copie = new FullScreenQuad(new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
+      vertexShader: CopyShader.vertexShader, fragmentShader: CopyShader.fragmentShader,
+      depthTest: false, depthWrite: false,
+    }));
+  }
+  /** Lissage des contours : 4, 2 ou 0 (aucun : le salon est alors dessiné directement dans la chaîne d'effets). */
+  setLissage(n) {
+    if (this.cible.samples !== n) { this.cible.samples = n; this.cible.dispose(); }
+  }
+  setSize(w, h) { this.cible.setSize(w, h); }
+  render(renderer, writeBuffer, readBuffer, dt, masque) {
+    if (!this.cible.samples || this.renderToScreen) return super.render(renderer, writeBuffer, readBuffer, dt, masque);
+    super.render(renderer, writeBuffer, this.cible, dt, masque);
+    this.copie.material.uniforms.tDiffuse.value = this.cible.texture;
+    renderer.setRenderTarget(readBuffer);
+    this.copie.render(renderer);
+  }
+  dispose() { this.cible.dispose(); this.copie.material.dispose(); this.copie.dispose(); }
+}
 
 export const CINEMA = {
   vignettage: 0.42,   // assombrissement des coins (0 = aucun)

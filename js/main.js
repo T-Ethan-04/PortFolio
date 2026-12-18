@@ -13,7 +13,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -22,7 +21,7 @@ import { buildRoom, loadOptionalAssets, LAYOUT } from './scene.js';
 import { createGLTFLoader, loadAvatarGLTF, createAvatar, MANETTE_FICHIER } from './avatar.js';
 import { TVMenu } from './tvmenu.js';
 import { UISound } from './sound.js';
-import { createCinematicPass, createSanitizePass } from './effects.js';
+import { createCinematicPass, createSanitizePass, PasseScene } from './effects.js';
 import { creerEclairage } from './eclairage.js';
 import { Musique, brancherLecteur } from './musique.js';
 import { brancherThermostat } from './meteo.js';
@@ -35,11 +34,12 @@ const ROOM_TGT = new THREE.Vector3(0.0, 1.12, -2.6);
 const ROOM_POS_PORTRAIT = new THREE.Vector3(0.45, 1.95, 4.75);   // écran vertical (téléphone)
 const roomPos = () => (innerWidth / innerHeight < 0.8 ? ROOM_POS_PORTRAIT : ROOM_POS).clone();
 const CAMERA_Y_MAX = 2.7;   // la caméra reste sous le plafond (3 m) : pas de vue « par-dessus » le salon
-const INTRO = { pause: 0.9, duree: 3.2 };               // secondes
+const INTRO = { pause: 0.9, duree: 3.2, regard: [1.5, 2.3] };   // secondes ; regard : l'avatar regarde le visiteur jusqu'au premier instant, a retrouvé son écran au second
 // pixelRatio : finesse de l'image du salon (pixels calculés pour un point de la fenêtre).
 // pixelRatioTV : finesse quand la télé est en plein écran, pour que le texte du menu soit net.
+// msaa : lissage des contours du salon (voir PasseScene dans effects.js).
 const QUALITE = {
-  haute:   { pixelRatio: 1.75, pixelRatioTV: 2, ombres: true,  tailleOmbres: 2048, ao: true,  bloom: true,  msaa: 4, cinema: true,  atmosphere: true },
+  haute:   { pixelRatio: 2,    pixelRatioTV: 2, ombres: true,  tailleOmbres: 2048, ao: true,  bloom: true,  msaa: 4, cinema: true,  atmosphere: true },
   moyenne: { pixelRatio: 1.25, pixelRatioTV: 2, ombres: true,  tailleOmbres: 1024, ao: false, bloom: true,  msaa: 2, cinema: true,  atmosphere: true },
   basse:   { pixelRatio: 1,    pixelRatioTV: 1, ombres: false, tailleOmbres: 512,  ao: false, bloom: false, msaa: 0, cinema: false, atmosphere: false },
 };
@@ -177,7 +177,8 @@ async function main() {
 
   // ---------- post-traitement ----------
   const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
+  const passeScene = new PasseScene(scene, camera);   // le salon, contours lissés
+  composer.addPass(passeScene);
   const gtao = new GTAOPass(scene, camera, innerWidth / 2, innerHeight / 2);
   const gtaoSetSize = gtao.setSize.bind(gtao);   // occlusion calculée en demi-résolution (plus rapide)
   gtao.setSize = (w, h) => gtaoSetSize(Math.ceil(w / 2), Math.ceil(h / 2));
@@ -222,9 +223,7 @@ async function main() {
         if (l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; }
       }
     }
-    for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
-      if (rt.samples !== q.msaa) { rt.samples = q.msaa; rt.dispose(); }
-    }
+    passeScene.setLissage(q.msaa);
     bloom.enabled = q.bloom;
     cinema.enabled = q.cinema;
     gtao.enabled = q.ao && mode !== 'tv';
@@ -279,6 +278,8 @@ async function main() {
     // on vise un peu à gauche du visage : le sujet se place sur le tiers droit, le titre à gauche
     const look = pivot.clone().add(new THREE.Vector3(0.82, 0, 0.57).multiplyScalar(innerWidth / innerHeight > 1 ? 0.34 : 0.05)).add(new THREE.Vector3(0, -0.06, 0));
     intro = { time: 0, pivot, head: look, a0, a1, r0: 1.7, r1: Math.hypot(end.x, end.z), y0: 0.02, y1: end.y, titled: false, untitled: false };
+    // dès la première image, l'avatar regarde vers la caméra (là où elle sera placée)
+    avatar.regarderVers(new THREE.Vector3(pivot.x + Math.sin(a0) * intro.r0, pivot.y + intro.y0, pivot.z + Math.cos(a0) * intro.r0), 1);
     $('skip').hidden = false;
     $('hint').classList.add('off');
     body.classList.add('intro');
@@ -294,10 +295,12 @@ async function main() {
     camera.position.set(I.pivot.x + Math.sin(a) * r, I.pivot.y + THREE.MathUtils.lerp(I.y0, I.y1, k), I.pivot.z + Math.cos(a) * r);
     controls.target.lerpVectors(I.head, ROOM_TGT, k);
     camera.lookAt(controls.target);
+    avatar.regarderVers(camera.position, 1 - THREE.MathUtils.smoothstep(I.time, INTRO.regard[0], INTRO.regard[1]));   // puis il retourne à son écran
     if (u >= 1) endIntro();
   }
   function endIntro() {
     intro = null; mode = 'room';
+    avatar.regarderVers(null);
     room.backWall.visible = false;
     camera.position.copy(roomPos()); controls.target.copy(ROOM_TGT);
     controls.enabled = true; controls.update();
