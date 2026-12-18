@@ -23,6 +23,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { creerManette, sdfManette, CONTACTS, MANETTE_FICHIER } from './manette.js';
 import { FORME } from './manette_forme.js';
+import { creerCoupe } from './cheveux.js';
 export { MANETTE_FICHIER };
 
 export const AVATAR_FICHIERS = ['assets/avatar.glb', 'assets/mannequin.glb'];
@@ -284,6 +285,11 @@ export const RENDU_PEAU = {
   subdivision: true,              // silhouettes arrondies (doigts, mâchoire, oreilles)
 };
 
+export const RENDU_CHEVEUX = {
+  accord: 0.85,   // mèches accordées aux cheveux peints sur le crâne (1 = même clarté, 0 = teinte du fichier)
+  fondu: true,    // bords des mèches fondus (quand le lissage des contours est actif)
+};
+
 export const RENDU_YEUX = {
   rayon: 0.0122,            // rayon de la cornée (m)
   ouverture: 0.72,          // demi-angle de la calotte (radians)
@@ -295,6 +301,29 @@ export const RENDU_YEUX = {
   saccade: [4, 2.2],        // amplitude des petits mouvements du regard (degrés : horizontal, vertical)
 };
 
+// Expression du visage. Dans le fichier, le personnage a les yeux grands ouverts et aucun sourire : vu de face
+// au lancement, le regard est fixe. On déplace un peu les os du visage (0 partout = visage du fichier).
+export const VISAGE = {
+  sourire: 1.2,             // coins de la bouche remontés et écartés (1 ≈ 3 mm)
+  joues: 1.0,               // joues remontées avec le sourire (1 ≈ 2 mm)
+  levre: 0.6,               // lèvre du haut un peu relevée
+  paupiereHaut: 3.5,        // paupières du haut un peu baissées : regard détendu, moins fixe (degrés)
+  paupiereBas: -3,          // paupières du bas un peu remontées, comme quand on sourit (degrés)
+  sourcils: 1.0,            // sourcils un peu relevés vers le milieu : air moins sévère (1 ≈ 1 mm)
+  ecartSourcils: 0.8,       // sourcils un peu desserrés
+  // regard d'accueil : au lancement, il tourne un instant la tête et les yeux vers le visiteur
+  accueil: { tete: 0.72, teteMax: 30, yeuxMax: 18, teteHautBas: 0.5, yeuxHautBasMax: 8 },   // part de la tête dans le mouvement, limites en degrés
+};
+
+// Retouche propre au personnage fourni (matériau « m013_head ») : la photo d'origine a une rougeur sur la nuque,
+// le long de la couture de l'image. Elle est ramenée à la teinte de la peau voisine, sans changer sa clarté.
+const GLSL_NUQUE = /* glsl */`
+          { float bord = min(vMapUv.x, 1.0 - vMapUv.x);
+            float zone = (1.0 - smoothstep(0.05, 0.08, bord)) * smoothstep(0.375, 0.395, vMapUv.y) * (1.0 - smoothstep(0.445, 0.475, vMapUv.y));
+            float rouge = zone * (1.0 - smoothstep(0.34, 0.385, diffuseColor.g / max(diffuseColor.r, 1e-4)));
+            float clarte = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.39, 0.195) * (clarte / 0.5056), rouge); }`;
+
 const GLSL_PEAU = /* glsl */`
   varying float vPeau;
   varying vec3 vObj;
@@ -303,6 +332,12 @@ const GLSL_PEAU = /* glsl */`
     vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(mix(h31p(i), h31p(i + vec3(1,0,0)), f.x), mix(h31p(i + vec3(0,1,0)), h31p(i + vec3(1,1,0)), f.x), f.y),
                mix(mix(h31p(i + vec3(0,0,1)), h31p(i + vec3(1,0,1)), f.x), mix(h31p(i + vec3(0,1,1)), h31p(i + vec3(1,1,1)), f.x), f.y), f.z);
+  }
+  // Part du relief encore visible : il s'efface quand ses grains deviennent plus petits qu'un pixel.
+  // (Sinon chaque pixel reçoit un relief au hasard : l'image fourmille et scintille dès que la caméra bouge.)
+  float visibleP(float frequence) {
+    float pas = max(length(dFdx(vObj)), length(dFdy(vObj)));   // taille d'un pixel sur la surface (m)
+    return 1.0 - smoothstep(0.2, 0.5, pas * frequence);
   }
   vec3 reliefPeau(float h, vec3 n, float faceDir) {
     vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition);
@@ -379,6 +414,7 @@ function ameliorerRendu(model) {
     if (RENDU_PEAU.subdivision) { const vieille = o.geometry; o.geometry = subdiviser(vieille); vieille.dispose(); }
     const nom = (ancien.name || '').toLowerCase();
     const tete = nom.includes('head');
+    const nuque = nom === 'm013_head' && !!ancien.map;
     // --- masque de peau par sommet ---
     const g = o.geometry, n = g.attributes.position.count, peau = new Float32Array(n);
     if (tete) peau.fill(1);
@@ -403,12 +439,12 @@ function ameliorerRendu(model) {
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPeau = peau; vObj = position;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\n' + GLSL_PEAU)
-        .replace('#include <color_fragment>', `#include <color_fragment>
+        .replace('#include <color_fragment>', `#include <color_fragment>${nuque ? GLSL_NUQUE : ''}
           { float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
             diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(l), diffuseColor.rgb, ${R.saturation.toFixed(3)}), vPeau); }`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-          { float hp = (bruitP(vObj * 2600.0) - 0.5) + 0.5 * (bruitP(vObj * 5200.0 + 7.0) - 0.5);
-            float ht = (bruitP(vObj * 1400.0 + 3.0) - 0.5);
+          { float hp = (bruitP(vObj * 2600.0) - 0.5) * visibleP(2600.0) + 0.5 * (bruitP(vObj * 5200.0 + 7.0) - 0.5) * visibleP(5200.0);
+            float ht = (bruitP(vObj * 1400.0 + 3.0) - 0.5) * visibleP(1400.0);
             normal = reliefPeau(${R.pores.toExponential(3)} * (vPeau * hp + (1.0 - vPeau) * 0.6 * ht), normal, faceDirection); }`)
         .replace('#include <lights_physical_pars_fragment>', THREE.ShaderChunk.lights_physical_pars_fragment.replace(
           'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );', `{
@@ -418,10 +454,92 @@ function ameliorerRendu(model) {
           reflectedLight.directDiffuse += dS * directLight.color * BRDF_Lambert( material.diffuseColor );
         }`));
     };
-    m.customProgramCacheKey = () => 'peau-avatar';
+    m.customProgramCacheKey = () => (nuque ? 'peau-avatar-nuque' : 'peau-avatar');
     o.material = m;
     ancien.dispose();
   });
+}
+
+/** Couleur moyenne d'une image de matériau, en lumière réelle : aux points `uv` donnés, sinon sur ses zones opaques. */
+function couleurMoyenne(texture, uv = null) {
+  try {
+    const cote = uv ? 512 : 128, cv = document.createElement('canvas'); cv.width = cv.height = cote;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.drawImage(texture.image, 0, 0, cote, cote);
+    const d = g.getImageData(0, 0, cote, cote).data, lin = v => Math.pow(v / 255, 2.2), s = [0, 0, 0];
+    let n = 0;
+    const ajouter = (k, poids) => { s[0] += lin(d[k]) * poids; s[1] += lin(d[k + 1]) * poids; s[2] += lin(d[k + 2]) * poids; n += poids; };
+    if (uv) for (const [u, v] of uv) {
+      const x = Math.min(cote - 1, Math.max(0, Math.floor(u * cote))), y = Math.min(cote - 1, Math.max(0, Math.floor((texture.flipY ? 1 - v : v) * cote)));
+      ajouter(4 * (y * cote + x), 1);
+    } else for (let k = 0; k < d.length; k += 4) if (d[k + 3] > 128) ajouter(k, 1);
+    return n ? 0.2126 * s[0] / n + 0.7152 * s[1] / n + 0.0722 * s[2] / n : null;
+  } catch { return null; }   // image illisible (format compressé…) : on s'en passe
+}
+
+/**
+ * Mèches de cheveux du fichier (gardées seulement si la coupe en volume de cheveux.js ne peut pas être créée) :
+ * plaques transparentes posées sur le crâne. Dans le fichier fourni elles sont presque
+ * noires, découpées net, et font de l'ombre comme des plaques pleines. On les accorde aux cheveux peints
+ * sur le crâne (clarté, éclairage), on fond leurs bords et on leur retire les ombres parasites.
+ * Seules les plaques posées sur la tête sont concernées : les autres (cils, vêtement ajouré…) restent telles quelles.
+ */
+function soignerMeches(model, room) {
+  const R = RENDU_CHEVEUX, plaques = [], surTete = [];
+  let tete = null;
+  model.traverse(o => {
+    if (!o.isMesh || !o.geometry || !o.material || !o.material.isMeshStandardMaterial) return;
+    if (o.material.alphaTest > 0 && o.material.map) plaques.push(o);
+    else if ((o.material.name || '').toLowerCase().includes('head')) tete = o;
+  });
+  if (!tete || !tete.geometry.attributes.normal) return surTete;
+  const TP = tete.geometry.attributes.position, TN = tete.geometry.attributes.normal, TUV = tete.geometry.attributes.uv;
+  if (!tete.geometry.boundingSphere) tete.geometry.computeBoundingSphere();
+  const loinMax = Math.pow(tete.geometry.boundingSphere.radius * 0.6, 2);
+  for (const o of plaques) {
+    const m = o.material, P = o.geometry.attributes.position, N = o.geometry.attributes.normal;
+    if (!N) continue;
+    // --- point du crâne le plus proche de chaque point de la plaque ---
+    const proches = [];
+    let loin = 0;
+    for (let i = 0; i < P.count; i++) {
+      const x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+      let mieux = Infinity, j0 = 0;
+      for (let j = 0; j < TP.count; j++) {
+        const dx = TP.getX(j) - x, dy = TP.getY(j) - y, dz = TP.getZ(j) - z, d = dx * dx + dy * dy + dz * dz;
+        if (d < mieux) { mieux = d; j0 = j; }
+      }
+      proches.push(j0); loin = Math.max(loin, mieux);
+    }
+    if (loin >= loinMax) continue;                          // plaque posée ailleurs que sur la tête
+    surTete.push(o);
+    o.castShadow = false;                                   // l'ombre de la tête suffit
+    if (room && room.noAO) room.noAO.push(o);               // pas d'ombrage de contact autour des plaques
+    // --- même éclairage et même clarté que les cheveux peints sur le crâne ---
+    proches.forEach((j, i) => N.setXYZ(i, TN.getX(j), TN.getY(j), TN.getZ(j)));
+    N.needsUpdate = true;
+    const clarteCrane = TUV && tete.material.map ? couleurMoyenne(tete.material.map, proches.map(j => [TUV.getX(j), TUV.getY(j)])) : null;
+    const clarteMeches = couleurMoyenne(m.map);
+    if (clarteCrane && clarteMeches) m.color.multiplyScalar(1 + (THREE.MathUtils.clamp(clarteCrane / clarteMeches, 0.5, 6) - 1) * R.accord);
+    // --- bords fondus : avec le lissage des contours, la transparence devient une part de pixel couverte ---
+    const lisse = { value: 0 };
+    m.alphaToCoverage = R.fondu;
+    m.onBeforeCompile = sh => {
+      sh.uniforms.uLisse = lisse;
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uLisse;')
+        // les deux faces d'une mèche gardent la normale du crâne (pas de face « à l'envers » plus sombre)
+        .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
+        .replace('#include <alphatest_fragment>', `
+          #ifdef USE_ALPHATEST
+            if ( diffuseColor.a < mix( alphaTest, 0.02, uLisse ) ) discard;   // sans lissage : découpe nette, comme avant
+          #endif`);
+    };
+    m.customProgramCacheKey = () => 'meches-avatar';
+    o.onBeforeRender = renderer => { const cible = renderer.getRenderTarget(); lisse.value = R.fondu && cible && cible.samples > 0 ? 1 : 0; };
+    m.needsUpdate = true;
+  }
+  return surTete;
 }
 
 // ---------------------------------------------------------------------
@@ -449,11 +567,13 @@ export class RiggedAvatar {
       if (o.isSkinnedMesh) o.frustumCulled = false; // la pose change la silhouette
       for (const m of [].concat(o.material)) {
         if (m.isMeshStandardMaterial) this.materials.push(m);
-        if (m.map) m.map.anisotropy = 8;
+        for (const image of [m.map, m.normalMap, m.roughnessMap]) if (image) image.anisotropy = 8;   // détails nets en vue rasante
       }
     });
+    this.plaques = this.isMannequin ? [] : soignerMeches(this.model, room);
 
     this.setupFrame(room);
+    if (!this.isMannequin) { this.adoucirVisage(); this.coiffer(room); }   // en pose de repos : la tête est droite
     this.rest = this.bones.map(b => b.quaternion.clone());
     this.measureRest();
     this.applyPose();
@@ -470,7 +590,76 @@ export class RiggedAvatar {
     this.frozen = new URLSearchParams(location.search).has('pose');
     this.nextJolt = 3 + Math.random() * 4;
     this.jolt = null;
+    this.accueil = { force: 0, avant: 0, cible: new THREE.Vector3() };
     this.updateController(0);
+  }
+
+  /**
+   * Visage plus avenant : coins de la bouche et joues remontés (léger sourire), paupières détendues, sourcils
+   * desserrés. Les os du visage sont déplacés une fois pour toutes ; réglages dans VISAGE.
+   */
+  adoucirVisage() {
+    const V = VISAGE, tete = this.B.head;
+    const trouve = nom => this.bones.find(b => cleanName(b.name) === nom);
+    const yeux = ['l', 'r'].map(c => trouve(c + 'eye'));
+    if (!tete || yeux.some(o => !o || o.parent !== tete)) return;
+    // repère du visage, dans celui de l'os de la tête : gauche, avant (du centre des yeux vers les paupières), haut
+    const gauche = yeux[0].position.clone().sub(yeux[1].position).normalize(), avant = new THREE.Vector3();
+    ['l', 'r'].forEach((c, i) => {
+      const h = trouve(c + 'eyeblinktop'), b = trouve(c + 'eyeblinkbottom');
+      if (h && b) avant.add(h.position.clone().add(b.position).multiplyScalar(0.5).sub(yeux[i].position));
+    });
+    avant.addScaledVector(gauche, -avant.dot(gauche));
+    if (avant.lengthSq() < 1e-10) return;
+    avant.normalize();
+    const haut = new THREE.Vector3().crossVectors(avant, gauche);
+    const mm = 0.001 / (tete.getWorldScale(new THREE.Vector3()).x || 1);
+    const bouge = (nom, h, a, g) => {
+      const b = trouve(nom);
+      if (b && b.parent === tete) b.position.addScaledVector(haut, h * mm).addScaledVector(avant, a * mm).addScaledVector(gauche, g * mm);
+    };
+    const q = new THREE.Quaternion();
+    ['l', 'r'].forEach((c, i) => {
+      const s = i ? -1 : 1;
+      bouge(c + 'mouthcorner', 3.0 * V.sourire, -1.5 * V.sourire, s * 2.5 * V.sourire);
+      bouge(c + 'cheek', 1.8 * V.joues, 0.4 * V.joues, 0);
+      bouge(c + 'caninus', 1.0 * V.joues, 0, 0);
+      bouge(c + 'upperlip', 0.8 * V.levre, 0, 0);
+      bouge(c + 'innereyebrow', V.sourcils, 0, s * 0.6 * V.ecartSourcils);
+      // les paupières tournent autour de l'œil, comme pour un clignement
+      for (const [nom, angle] of [[c + 'eyeblinktop', V.paupiereHaut], [c + 'eyeblinkbottom', V.paupiereBas]]) {
+        const b = trouve(nom);
+        if (!b || b.parent !== tete || !angle) continue;
+        q.setFromAxisAngle(gauche, angle * DEG);
+        b.position.sub(yeux[i].position).applyQuaternion(q).add(yeux[i].position);
+        b.quaternion.premultiply(q);
+      }
+    });
+    bouge('mmiddleeyebrow', 0.6 * V.sourcils, 0, 0);
+    tete.updateMatrixWorld(true);
+  }
+
+  /** Coupe de cheveux en volume (cheveux.js), à la place des plaques du fichier. À appeler en pose de repos. */
+  coiffer(room) {
+    let tete = null;
+    this.model.traverse(o => { if (!tete && o.isSkinnedMesh && o.material && (o.material.name || '').toLowerCase().includes('head')) tete = o; });
+    const trouve = nom => this.bones.find(b => cleanName(b.name) === nom);
+    let cheveux = null;
+    try { cheveux = creerCoupe({ tete, axes: { F: this.F, U: this.U, L: this.L }, yeux: [trouve('leye'), trouve('reye')], room }); }
+    catch (e) { console.warn('[avatar] Coupe de cheveux en volume impossible, mèches du fichier gardées :', e); }
+    if (!cheveux) return;
+    for (const o of this.plaques) o.visible = false;
+    this.cheveux = cheveux;
+    this.materials.push(cheveux.material);
+  }
+
+  /**
+   * Regard d'accueil : tourne la tête et les yeux vers un point de la scène (la caméra, au lancement).
+   * force : 1 = il regarde le point, 0 = il regarde l'écran (son attitude normale).
+   */
+  regarderVers(cible, force = 1) {
+    if (cible) this.accueil.cible.copy(cible);
+    this.accueil.force = cible ? THREE.MathUtils.clamp(force, 0, 1) : 0;
   }
 
   /** Mise à l'échelle, orientation vers la télé et placement sur l'assise. */
@@ -816,7 +1005,7 @@ export class RiggedAvatar {
   }
 
   /** Clignements (fermeture rapide, ouverture plus lente) et saccades du regard. */
-  animerYeux(t, dt) {
+  animerYeux(t, dt, lacet = 0, tangage = 0, calme = 0) {
     if (!this.yeux || !this.yeux.length) return;
     const C = this.clign, Y = RENDU_YEUX;
     if (C.t0 < 0 && t > C.prochain) C.t0 = t;
@@ -832,14 +1021,15 @@ export class RiggedAvatar {
     R.yaw += (R.cy - R.yaw) * a; R.pitch += (R.cp - R.pitch) * a;
     const q = new THREE.Quaternion();
     for (const E of this.yeux) {
-      for (const [P, ang] of [[E.haut, Y.paupiereHaut], [E.bas, Y.paupiereBas]]) {
+      // les paupières sont déjà un peu rapprochées au repos (VISAGE) : le clignement ne fait que le reste du chemin
+      for (const [P, ang] of [[E.haut, Y.paupiereHaut - VISAGE.paupiereHaut], [E.bas, Y.paupiereBas - VISAGE.paupiereBas]]) {
         if (!P) continue;
         q.setFromAxisAngle(E.lat, ang * DEG * k);
         P.b.position.copy(P.p0).sub(E.centre).applyQuaternion(q).add(E.centre);
         P.b.quaternion.copy(q).multiply(P.q0);
       }
-      rotateAxis(E.oeil, this.U, R.yaw);
-      rotateAxis(E.oeil, this.L, R.pitch + k * 0.06);
+      rotateAxis(E.oeil, this.U, R.yaw * (1 - calme) + lacet);
+      rotateAxis(E.oeil, this.L, R.pitch * (1 - calme) + k * 0.06 + tangage);
     }
   }
 
@@ -906,7 +1096,21 @@ export class RiggedAvatar {
     const pitch = Math.sin(t * 0.47) * 0.02 * A.tete - e * 0.04;
     rotateAxis(B.head, U, yaw);
     rotateAxis(B.head, L, pitch);
-    this.animerYeux(t, dt);
+    // regard d'accueil : la tête fait une part du chemin vers le visiteur, les yeux font le reste
+    const G = this.accueil, V = VISAGE.accueil, borne = THREE.MathUtils.clamp;
+    let yeuxLacet = 0, yeuxTangage = 0;
+    if (G.force > 0.001 && this.yeux && this.yeux.length) {
+      const d = _d.copy(G.cible).sub(wp(this.yeux[0].oeil, _a).add(wp(this.yeux[this.yeux.length - 1].oeil, _b)).multiplyScalar(0.5));
+      const lacet = Math.atan2(d.dot(L), d.dot(F)), tangage = -Math.atan2(d.dot(U), Math.hypot(d.dot(L), d.dot(F)));   // vers la gauche, vers le bas
+      const teteLacet = borne(lacet * V.tete, -V.teteMax * DEG, V.teteMax * DEG), teteTangage = borne(tangage * V.teteHautBas, -10 * DEG, 10 * DEG);
+      yeuxLacet = borne(lacet - teteLacet, -V.yeuxMax * DEG, V.yeuxMax * DEG) * G.force;
+      yeuxTangage = borne(tangage - teteTangage, -V.yeuxHautBasMax * DEG, V.yeuxHautBasMax * DEG) * G.force;
+      rotateAxis(B.head, U, teteLacet * G.force);
+      rotateAxis(B.head, L, teteTangage * G.force);
+    }
+    if (G.avant > 0.6 && G.force <= 0.6 && this.clign && this.clign.t0 < 0) this.clign.t0 = t;   // on cligne des yeux en détournant le regard
+    G.avant = G.force;
+    this.animerYeux(t, dt, yeuxLacet, yeuxTangage, 0.8 * G.force);
 
     // avant-bras : la manette se soulève ou tourne pendant un sursaut
     if (e) {
@@ -986,6 +1190,7 @@ export class RiggedAvatar {
 //  Avatar de secours (formes simples du prototype)
 // ---------------------------------------------------------------------
 export class FallbackAvatar {
+  regarderVers() {}
   constructor(scene, M) {
     this.isFallback = true; this.clips = [];
     const av = new THREE.Group(); av.position.set(-0.1, 0, 1.25); av.name = 'avatar-secours'; scene.add(av);
