@@ -18,8 +18,10 @@
 //  par exemple) : il se lance comme une section et s'ouvre sur son propre écran,
 //  à l'intérieur de la section. Échap remonte d'un niveau.
 //
-//  • L'interface est dessinée sur un canvas 1920×1080 transparent ; le fond
-//    animé (vagues de lumière, scintillements) est calculé par un shader.
+//  • L'interface est dessinée sur un canvas transparent, pensé en 1920×1080 ;
+//    sa taille réelle suit celle de la télé à l'écran (setTaille) pour rester
+//    nette. Le fond animé (vagues de lumière, scintillements) est calculé par
+//    un shader.
 //  • Toutes les données viennent de content.json.
 //  • Réglages (taille des vignettes, durée du lancement) : objet MENU ci-dessous.
 //
@@ -67,8 +69,7 @@ export class TVMenu {
     this.onSection = opts.onSection || (() => {});
     this.instant = !!opts.reducedMotion;
 
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = W; this.canvas.height = H;
+    this.canvas = creerToile(W, H);   // taille de départ ; setTaille() la règle ensuite sur l'écran réel
     this.g = this.canvas.getContext('2d');
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -130,6 +131,34 @@ export class TVMenu {
   /** Survol de la télé depuis le salon (léger halo). */
   setHover(on) { this.hoverTarget = on ? 1 : 0; }
 
+  /**
+   * Taille réelle de l'image du menu, en pixels. Le dessin reste pensé en 1920 × 1080 : il est
+   * simplement tracé plus fin ou plus gros. main.js donne ici la taille exacte que l'écran de la
+   * télé occupe à l'écran de l'ordinateur : le menu s'affiche alors point pour point, sans le flou
+   * d'une image agrandie ou réduite. Sans argument : retour à la taille de base (1920 × 1080).
+   * @param {boolean} grosPoints  chaque point du menu couvre plusieurs pixels entiers (écrans géants)
+   */
+  setTaille(largeur = W, hauteur = H, grosPoints = false) {
+    const l = Math.max(64, Math.round(largeur)), h = Math.max(36, Math.round(hauteur));
+    const filtre = grosPoints ? THREE.NearestFilter : THREE.LinearFilter;
+    if (l === this.canvas.width && h === this.canvas.height && filtre === this.texture.magFilter) return;
+    if (this.cliche) {   // la photo de l'écran qu'on quitte (animation en cours) suit la nouvelle taille
+      const ancienne = this.cliche;
+      this.cliche = creerToile(l, h);
+      this.cliche.getContext('2d').drawImage(ancienne, 0, 0, l, h);
+    }
+    this.canvas.width = l; this.canvas.height = h;
+    this.texture.magFilter = filtre;
+    this.texture.dispose();   // une image envoyée à la carte graphique ne change pas de taille : elle est recréée au prochain dessin
+    this.draw();
+  }
+
+  /** Ombre portée. Les ombres d'un canvas ne suivent pas l'échelle du dessin : on la leur applique ici. */
+  ombre(couleur, flou, decalageY) {
+    const g = this.g, k = this.canvas.height / H;
+    g.shadowColor = couleur; g.shadowBlur = flou * k; g.shadowOffsetY = decalageY * k;
+  }
+
   /** À appeler à chaque image : anime le fond, les vignettes, les fondus et les lancements. */
   update(dt) {
     const u = this.uniforms;
@@ -169,8 +198,11 @@ export class TVMenu {
     const g = this.g;
     this.dirty = false;
     this.regions = [];
-    g.clearRect(0, 0, W, H);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, this.canvas.width, this.canvas.height);
     g.save();
+    g.scale(this.canvas.width / W, this.canvas.height / H);   // tout ce qui suit se dessine en 1920 × 1080
+    g.imageSmoothingQuality = 'high';                          // photos réduites proprement
     g.textBaseline = 'middle'; g.textAlign = 'left';
     this.base = 1; this.a();
     if (!this.sections.length) {
@@ -250,7 +282,7 @@ export class TVMenu {
       // vignette sélectionnée (dégradé de la section)
       if (w > 0.01) {
         this.a(w);
-        g.save(); g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 46; g.shadowOffsetY = 16;
+        g.save(); this.ombre('rgba(0,0,0,.5)', 46, 16);
         const tg = g.createLinearGradient(tx, ty, tx + sz, ty + sz);
         tg.addColorStop(0, t.couleurs[0]); tg.addColorStop(1, t.couleurs[1]);
         g.fillStyle = tg; rr(g, tx, ty, sz, sz, 26); g.fill(); g.restore();
@@ -311,7 +343,7 @@ export class TVMenu {
       const s = T.ecran, o = T.origine;
       // l'écran de départ s'efface
       const a0 = 1 - smooth(0, 0.28, p);
-      if (a0 > 0.01) { g.globalAlpha = a0; g.drawImage(this.cliche, 0, 0); }
+      if (a0 > 0.01) { g.globalAlpha = a0; g.drawImage(this.cliche, 0, 0, W, H); }
       // la vignette grandit jusqu'à remplir l'écran…
       const e = ease(clamp01(p / 0.46)), aS = (1 - smooth(0.6, 0.92, p)) * smooth(0, 0.06, p);
       const aI = 1 - smooth(0.52, 0.68, p);   // l'icône et le titre partent avant l'arrivée du contenu
@@ -341,7 +373,7 @@ export class TVMenu {
       const a0 = 1 - smooth(0, 0.6, p), k = 1 - 0.05 * smooth(0, 1, p);
       if (a0 > 0.01) {
         g.save(); g.translate(W / 2, H / 2); g.scale(k, k); g.translate(-W / 2, -H / 2);
-        g.globalAlpha = a0; g.drawImage(this.cliche, 0, 0); g.restore();
+        g.globalAlpha = a0; g.drawImage(this.cliche, 0, 0, W, H); g.restore();
       }
       const a1 = smooth(0.25, 1, p);
       if (a1 > 0.01) {
@@ -355,9 +387,10 @@ export class TVMenu {
   /** Démarre une animation ; `fin` est appelé quand elle se termine. */
   transition(type, opts = {}) {
     if (this.instant) { this.dirty = true; if (opts.fin) opts.fin(); return; }
-    if (!this.cliche) { this.cliche = document.createElement('canvas'); this.cliche.width = W; this.cliche.height = H; }
+    const l = this.canvas.width, h = this.canvas.height;
+    if (!this.cliche || this.cliche.width !== l || this.cliche.height !== h) this.cliche = creerToile(l, h);
     const pg = this.cliche.getContext('2d');
-    pg.clearRect(0, 0, W, H); pg.drawImage(this.canvas, 0, 0);   // photo de l'écran qu'on quitte
+    pg.clearRect(0, 0, l, h); pg.drawImage(this.canvas, 0, 0);   // photo de l'écran qu'on quitte, à la même taille
     this.trans = { type, p: 0, duree: type === 'ouvre' ? MENU.lancement : MENU.fermeture, ...opts };
   }
 
@@ -423,7 +456,7 @@ export class TVMenu {
     const bx = 168, by = 157, bs = 96;
     const pg = g.createLinearGradient(bx, by, bx + bs, by + bs);
     pg.addColorStop(0, s.couleurs[0]); pg.addColorStop(1, s.couleurs[1]);
-    g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 30; g.shadowOffsetY = 10;
+    g.save(); this.ombre('rgba(0,0,0,.4)', 30, 10);
     g.fillStyle = pg; rr(g, bx, by, bs, bs, 24); g.fill(); g.restore();
     drawIcon(g, s.icone, bx + bs / 2, by + bs / 2, 2.1, 1.7, '#fff');
     // bouton de la section (en haut à droite)
@@ -475,7 +508,7 @@ export class TVMenu {
   fondCarte(x, y, w, h, focus) {
     const g = this.g;
     if (focus) {
-      g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 36; g.shadowOffsetY = 12;
+      g.save(); this.ombre('rgba(0,0,0,.4)', 36, 12);
       g.fillStyle = 'rgba(255,255,255,.15)'; rr(g, x, y, w, h, 24); g.fill(); g.restore();
       g.strokeStyle = '#fff'; g.lineWidth = 4; rr(g, x - 6, y - 6, w + 12, h + 12, 30); g.stroke();
     } else {
@@ -610,7 +643,7 @@ export class TVMenu {
     const px = x + (large ? 44 : 36), py = y + (large ? 44 : 34), r = Math.round(t * 0.2), ech = t / (large ? 60 : 44);
     const pg = g.createLinearGradient(px, py, px + t, py + t);
     pg.addColorStop(0, D.couleurs[0]); pg.addColorStop(1, D.couleurs[1]);
-    g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 30; g.shadowOffsetY = 10;
+    g.save(); this.ombre('rgba(0,0,0,.4)', 30, 10);
     g.fillStyle = pg; rr(g, px, py, t, t, r); g.fill(); g.restore();
     const reflet = g.createLinearGradient(px, py, px, py + t * 0.6);
     reflet.addColorStop(0, 'rgba(255,255,255,.2)'); reflet.addColorStop(1, 'rgba(255,255,255,0)');
@@ -1249,6 +1282,7 @@ function createScreenMaterial(uiTexture) {
 // ---------------------------------------------------------------------
 //  Utilitaires de dessin
 // ---------------------------------------------------------------------
+function creerToile(largeur, hauteur) { const c = document.createElement('canvas'); c.width = largeur; c.height = hauteur; return c; }
 function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2))); }
 
 function drawIcon(g, name, cx, cy, scale, lw, color) {

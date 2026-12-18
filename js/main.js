@@ -36,13 +36,16 @@ const ROOM_POS_PORTRAIT = new THREE.Vector3(0.45, 1.95, 4.75);   // écran verti
 const roomPos = () => (innerWidth / innerHeight < 0.8 ? ROOM_POS_PORTRAIT : ROOM_POS).clone();
 const CAMERA_Y_MAX = 2.7;   // la caméra reste sous le plafond (3 m) : pas de vue « par-dessus » le salon
 const INTRO = { pause: 0.9, duree: 3.2 };               // secondes
+// pixelRatio : finesse de l'image du salon (pixels calculés pour un point de la fenêtre).
+// pixelRatioTV : finesse quand la télé est en plein écran, pour que le texte du menu soit net.
 const QUALITE = {
-  haute:   { pixelRatio: 1.75, ombres: true,  tailleOmbres: 2048, ao: true,  bloom: true,  msaa: 4, cinema: true,  atmosphere: true },
-  moyenne: { pixelRatio: 1.25, ombres: true,  tailleOmbres: 1024, ao: false, bloom: true,  msaa: 2, cinema: true,  atmosphere: true },
-  basse:   { pixelRatio: 1,    ombres: false, tailleOmbres: 512,  ao: false, bloom: false, msaa: 0, cinema: false, atmosphere: false },
+  haute:   { pixelRatio: 1.75, pixelRatioTV: 2, ombres: true,  tailleOmbres: 2048, ao: true,  bloom: true,  msaa: 4, cinema: true,  atmosphere: true },
+  moyenne: { pixelRatio: 1.25, pixelRatioTV: 2, ombres: true,  tailleOmbres: 1024, ao: false, bloom: true,  msaa: 2, cinema: true,  atmosphere: true },
+  basse:   { pixelRatio: 1,    pixelRatioTV: 1, ombres: false, tailleOmbres: 512,  ao: false, bloom: false, msaa: 0, cinema: false, atmosphere: false },
 };
 const NIVEAUX = ['haute', 'moyenne', 'basse'];
 const FPS_MIN = 45;     // en dessous, la qualité baisse d'un cran
+const MENU_LARGEUR_MAX = 3840;   // largeur maximale de l'image du menu, en pixels (écrans géants : ses points sont doublés)
 
 const params = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
@@ -194,11 +197,21 @@ async function main() {
   // ---------- qualité ----------
   let quality = QUALITE[params.get('qualite')] ? params.get('qualite') : (isMobile ? 'moyenne' : 'haute');
   let mode = 'loading';
+  let netteteTV = true;   // image plus fine quand la télé est en plein écran (abandonnée si l'ordinateur peine)
+  /** Finesse de l'image : pixels calculés pour un point de la fenêtre, dans le salon ou télé en plein écran. */
+  function finesse(surTV) {
+    const q = QUALITE[quality];
+    return Math.min(devicePixelRatio || 1, surTV && netteteTV ? q.pixelRatioTV : q.pixelRatio);
+  }
+  function appliquerFinesse() {
+    const pr = finesse(mode === 'tv');
+    renderer.setPixelRatio(pr); composer.setPixelRatio(pr);
+    room.atmosphere.setPixelRatio(pr);
+  }
   function applyQuality(name) {
     quality = name;
     const q = QUALITE[name];
-    const pr = Math.min(devicePixelRatio || 1, q.pixelRatio);
-    renderer.setPixelRatio(pr); composer.setPixelRatio(pr);
+    appliquerFinesse();
     if (renderer.shadowMap.enabled !== q.ombres) {
       renderer.shadowMap.enabled = q.ombres;
       scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); });
@@ -216,8 +229,8 @@ async function main() {
     cinema.enabled = q.cinema;
     gtao.enabled = q.ao && mode !== 'tv';
     room.atmosphere.setEnabled(q.atmosphere);
-    room.atmosphere.setPixelRatio(pr);
     composer.setSize(innerWidth, innerHeight);
+    if (mode === 'tv') cadrerTV();
   }
   applyQuality(quality);
 
@@ -302,10 +315,43 @@ async function main() {
   const back = $('back'), hintText = $('hintText');
   const roomHint = isMobile ? 'Touche la télé pour commencer · glisse pour tourner' : 'Clique sur la télé ou appuie sur Entrée · glisse pour tourner';
   hintText.textContent = roomHint;
+  /**
+   * Vue « télé en plein écran ». Le recul laisse 10 % de marge autour de l'écran, puis il est retouché
+   * d'un rien (l'écran rétrécit de 1,5 % au plus, ou de 24 pixels dans une petite fenêtre) pour que
+   * l'écran de la télé tombe pile sur les pixels de la fenêtre. Le menu, dessiné exactement à cette
+   * taille (`menu`), s'affiche alors point pour point : texte net.
+   */
   function tvView() {
-    const fov = THREE.MathUtils.degToRad(camera.fov), h = LAYOUT.screenSize.h * 1.1, w = LAYOUT.screenSize.w * 1.1;
-    const d = Math.max(h / (2 * Math.tan(fov / 2)), w / (2 * Math.tan(fov / 2) * camera.aspect));
-    return { pos: new THREE.Vector3(0, LAYOUT.tvCenter.y, LAYOUT.screenZ + d), tgt: new THREE.Vector3(0, LAYOUT.tvCenter.y, LAYOUT.screenZ) };
+    const t = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), { w, h } = LAYOUT.screenSize;
+    const tgt = room.screen.getWorldPosition(new THREE.Vector3());   // centre réel de l'écran
+    let d = Math.max(h * 1.1 / t, w * 1.1 / (t * camera.aspect)), menuTV = null;
+    const pr = finesse(true), lb = Math.floor(innerWidth * pr), hb = Math.floor(innerHeight * pr);   // pixels calculés, télé en plein écran
+    if (lb >= 64 && hb >= 64) {
+      const lx0 = w * lb / (t * camera.aspect * d);              // largeur de l'écran de la télé, en pixels, à ce recul
+      const forme = (h * hb * camera.aspect) / (w * lb);         // sa hauteur ÷ sa largeur, en pixels
+      const mini = Math.max(32, lx0 - Math.max(lx0 * 0.015, 24));
+      let mieux = null, lx = Math.floor(lx0);
+      if ((lx - lb) % 2) lx--;                                    // même parité que la fenêtre : les bords tombent entre deux pixels
+      for (; lx >= mini; lx -= 2) {
+        const ly = lx * forme, n = hb - 2 * Math.round((hb - ly) / 2), ecart = Math.abs(ly - n);
+        if (!mieux || ecart < mieux.ecart) mieux = { lx, n, ecart };   // on garde la largeur dont la hauteur tombe le plus juste
+        if (ecart < 0.02) break;
+      }
+      if (mieux) {
+        d = w * lb / (t * camera.aspect * mieux.lx);
+        const div = Math.ceil(mieux.lx / MENU_LARGEUR_MAX);
+        menuTV = { w: mieux.lx / div, h: mieux.n / div, grosPoints: div > 1 && mieux.lx % div === 0 && mieux.n % div === 0 };
+      }
+    }
+    return { pos: new THREE.Vector3(tgt.x, tgt.y, tgt.z + d), tgt, menu: menuTV };
+  }
+  /** Règle l'image du menu sur la taille réelle de l'écran de la télé, et recale la caméra (ou le vol en cours). */
+  function cadrerTV() {
+    const v = tvView();
+    if (v.menu) menu.setTaille(v.menu.w, v.menu.h, v.menu.grosPoints); else menu.setTaille();
+    if (mode === 'tv') camera.position.copy(v.pos);
+    else if (tween && tween.versTV) tween.p1.copy(v.pos);
+    return v;
   }
   function fly(pos, tgt, done) { tween = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: tgt, start: performance.now(), dur: 1500, done }; }
   function enterTV() {
@@ -314,22 +360,26 @@ async function main() {
     menu.setHover(false);
     sound.play('enter');
     musique.setAttenuation(true); document.body.classList.add('tv-mode');
-    const v = tvView();
+    const v = cadrerTV();   // le menu prend sa taille définitive dès le départ du vol
     fly(v.pos, v.tgt, () => {
       mode = 'tv'; gtao.enabled = false; bloom.strength = 0.14;   // texte plus net sur l'écran
+      appliquerFinesse(); resetFps();                              // image plus fine tant que la télé est en plein écran
       back.classList.add('on');
       hintText.textContent = isMobile ? 'Touche une vignette ou un élément' : 'Flèches pour naviguer · Entrée pour ouvrir · Échap pour revenir';
       menu.select(menu.sel);
     });
+    tween.versTV = true;
   }
   function leaveTV() {
     if (mode !== 'tv') return;
     mode = 'flying'; back.classList.remove('on'); bloom.strength = 0.28;
+    appliquerFinesse(); resetFps();   // retour à la finesse du salon
     menu.hoverAt(null);
     sound.play('leave');
     musique.setAttenuation(false); document.body.classList.remove('tv-mode');
     fly(roomPos(), ROOM_TGT.clone(), () => {
       mode = 'room'; controls.enabled = true; gtao.enabled = QUALITE[quality].ao;
+      menu.setTaille();   // vu du canapé, le menu reprend sa taille de base
       look.x = look.y = look.tx = look.ty = 0;
       hintText.textContent = roomHint;
       lastInput = performance.now();
@@ -416,8 +466,9 @@ async function main() {
 
   addEventListener('resize', () => {
     fitFov();
+    appliquerFinesse();   // la finesse de l'écran change avec le zoom du navigateur ou d'un écran à l'autre
     renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
-    if (mode === 'tv') { const v = tvView(); camera.position.copy(v.pos); }
+    if (mode === 'tv' || (tween && tween.versTV)) cadrerTV();
   });
 
   // ---------- surveillance des FPS ----------
@@ -433,6 +484,13 @@ async function main() {
     fpsAcc = 0; fpsFrames = 0;
     if (fps >= FPS_MIN) { lowCount = 0; return; }
     if (++lowCount < 2) return;
+    if (mode === 'tv' && netteteTV && finesse(true) > finesse(false)) {
+      // avant de baisser toute la qualité : renoncer à l'image plus fine de la télé
+      netteteTV = false; appliquerFinesse(); cadrerTV();
+      console.info(`[qualité] ${fps.toFixed(0)} FPS → télé moins fine`);
+      resetFps();
+      return;
+    }
     const i = NIVEAUX.indexOf(quality);
     if (i < NIVEAUX.length - 1) {
       applyQuality(NIVEAUX[i + 1]);
