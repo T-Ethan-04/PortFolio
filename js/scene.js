@@ -55,7 +55,6 @@ export const OPTIONAL_ASSETS = {
 export const LAYOUT = {
   tvCenter: new THREE.Vector3(0, 1.42, -3.42),
   screenSize: { w: 1.43, h: 0.805 },
-  screenZ: -3.405,
   sofa: new THREE.Vector3(0, 0, 1.25),
 };
 
