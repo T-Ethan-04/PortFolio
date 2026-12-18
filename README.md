@@ -329,6 +329,7 @@ La musique baisse quand on navigue dans la télé, et le bouton son la coupe.
 ## 8. Qualité, performance et accessibilité
 
 - **3 niveaux de qualité** (`haute`, `moyenne`, `basse`) : ombres, occlusion ambiante, halo lumineux, rendu cinéma, poussière dans la lumière et résolution. Les téléphones démarrent en `moyenne` ; si les images par seconde chutent, la qualité baisse toute seule, puis la version simple est proposée.
+- **Menu net** : quand la télé est en plein écran, l'image est calculée plus finement et le menu est dessiné à la taille exacte qu'il occupe à l'écran (réglages `pixelRatioTV` dans `js/main.js`). Si l'ordinateur peine, c'est ce réglage qui est abandonné en premier, avant toute baisse de qualité.
 - Paramètres utiles dans l'adresse : `?qualite=basse`, `?auto=0` (pas de baisse automatique), `?intro=0` (sans intro), `?pose` (animation figée), `?heure=12` (heure du salon), `?meteo=pluie` (météo).
 - Pluie et neige sont animées par la carte graphique ; en qualité basse, il y a deux fois moins de gouttes et de flocons.
 - **Sans WebGL** (vieux appareil) : redirection automatique vers `simple.html`.
