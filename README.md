@@ -62,13 +62,15 @@ Tu peux aussi coller ton fichier sur [jsonlint.com](https://jsonlint.com) pour l
 ```
 - `texte` : le titre de l'élément (obligatoire)
 - `detail` : le texte affiché sous le titre (facultatif)
-- `lien` : une adresse ouverte au clic (`"https://…"` ou `"mailto:…"`)
+- `lien` : une adresse ouverte au clic (`"https://…"`, `"mailto:…"`, ou un fichier du dossier `assets/` : PDF, vidéo…)
+- `texteLien` : le texte écrit en bas de la carte à la place de « Ouvrir le lien » (facultatif, par exemple `"Regarder la vidéo"`)
 
 ### Le menu de la télé : un accueil, puis un écran par section
 Le menu fonctionne comme celui d'une console :
 1. **L'accueil** n'affiche que les vignettes des sections, avec leur nom.
 2. Quand on **lance** une section (Entrée ou clic), sa vignette grandit, remplit l'écran, puis la section s'ouvre sur **son propre écran**.
 3. Un élément qui a une `"page"` s'ouvre en grand : c'est sa **fiche** (voir plus bas).
+4. Un élément qui contient lui-même des `"elements"` est un **projet avec son propre écran** : il se lance comme une section, et Échap ramène à l'écran d'où l'on vient (voir plus bas).
 
 Chaque section choisit la mise en page de son écran avec `"affichage"` :
 
@@ -99,6 +101,27 @@ Chaque section choisit la mise en page de son écran avec `"affichage"` :
 }
 ```
 Dépose les images dans `assets/images/` (JPG ou PNG, idéalement moins de 300 Ko, format paysage).
+
+### Ajouter un projet qui a son propre écran
+Dans l'onglet Projets, un élément peut contenir ses propres `"elements"` : il s'affiche alors comme une grande carte avec sa pastille (son icône sur ses couleurs) et, quand on l'ouvre, sa pastille grandit et il s'ouvre sur son écran, comme une section. C'est le cas de « Hackathon Brauman & K ».
+```json
+{
+  "id": "mon-projet",
+  "texte": "Nom du projet",
+  "sousTitre": "La phrase affichée sous le nom",
+  "detail": "Deux ou trois lignes de présentation, sur la carte",
+  "icone": "trophy",
+  "couleurs": ["#16307a", "#3d8bff"],
+  "elements": [
+    { "texte": "Première carte", "detail": "Résumé", "page": { "titre": "…", "texte": ["…"] } },
+    { "texte": "Deuxième carte", "detail": "Résumé" }
+  ],
+  "bouton": { "texte": "Me contacter", "action": "section", "cible": "contact" }
+}
+```
+- `"elements"` : les cartes de l'écran du projet. Elles s'écrivent comme celles d'une section (fiche, lien, image…).
+- `"id"`, `"sousTitre"`, `"icone"`, `"couleurs"`, `"affichage"` et `"bouton"` sont facultatifs : sans eux, le projet reprend l'icône et les couleurs de sa section.
+- Pour ajouter un projet, ajoute un bloc de ce type dans les `"elements"` de la section Projets : le premier de la liste s'affiche en premier.
 
 ### Ajouter ou retirer une section
 - **Ajouter** : copie un bloc complet de section (de `{` à `}`), colle-le à l'endroit voulu, change son `"id"` (sans espace ni accent), son `"label"` (nom de la vignette) et son contenu.
