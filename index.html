@@ -12,6 +12,18 @@
 <meta name="theme-color" content="#0b0c10">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ccircle cx=%2232%22 cy=%2232%22 r=%2230%22 fill=%22%233d8bff%22/%3E%3Ctext x=%2232%22 y=%2241%22 font-family=%22Arial%22 font-weight=%22700%22 font-size=%2224%22 fill=%22white%22 text-anchor=%22middle%22%3EET%3C/text%3E%3C/svg%3E">
 <link rel="alternate" href="simple.html" title="Version simple">
+<!-- Téléphone : on arrive sur la version simple, bien plus légère. Son bouton « Entrer dans le salon » ramène ici, avec ?3d -->
+<script>
+  (function () {
+    try {
+      var cote = Math.min(screen.width, screen.height, innerWidth || 9999, innerHeight || 9999);
+      if (matchMedia('(pointer: coarse)').matches && cote <= 500 && !/[?&]3d\b/.test(location.search)) {
+        window.__versSimple = true;
+        location.replace('simple.html');
+      }
+    } catch (e) {}
+  })();
+</script>
 <!-- Sans WebGL (ou navigateur trop ancien) : version simple -->
 <script>
   (function () {
@@ -108,6 +120,16 @@
   #skip { right: 28px; }
   #back:hover, #skip:hover { background: rgba(30, 34, 50, .9); }
 
+  /* téléphone, télé en plein écran : le menu a sa propre flèche de retour, plus rien ne passe par-dessus la télé */
+  body.tel.tv-mode :is(#brand, #topLinks, #hint, #back) { opacity: 0; pointer-events: none; }
+  #hint.bouton { cursor: pointer; }
+  #hint.bouton i { border: 0; background: #fff; color: #07122b; font-size: 9px; padding-left: 2px; }
+  #tourne { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 20px 26px 18px; border-radius: 22px; background: rgba(8, 9, 14, .8); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font-size: 15px; font-weight: 600; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .5s; }
+  #tourne.on { opacity: 1; }
+  #tourne svg { width: 46px; height: 46px; }
+  #tourne.on svg { animation: tourne 1.8s ease-in-out infinite; }
+  @keyframes tourne { 0%, 20% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+
   /* intro cinéma : bandes noires + titre */
   #letterbox i { position: fixed; left: 0; right: 0; height: 11vh; background: #000; z-index: 2; transition: transform 1.1s cubic-bezier(.7,0,.2,1); pointer-events: none; }
   #letterbox i:first-child { top: 0; transform: translateY(-100%); }
@@ -145,16 +167,19 @@
   [hidden] { display: none !important; }
   @media (max-width: 640px) {
     #brand { left: 16px; top: 64px; max-width: calc(100vw - 32px); }   /* sous la rangée de boutons */ #topLinks { right: 12px; top: 14px; gap: 8px; }
+    #brand span { white-space: normal; line-height: 1.35; margin-top: 2px; text-wrap: balance; }
     #topLinks a.pill { padding: 9px 13px; font-size: 13px; }
-    #hint { bottom: 84px; font-size: 13px; } #back, #skip { bottom: 20px; } #back { left: 16px; } #skip { right: 16px; }
+    #hint { bottom: 84px; font-size: 13px; left: 0; right: 0; width: max-content; margin: 0 auto; transform: none; } #back, #skip { bottom: 20px; } #back { left: 16px; } #skip { right: 16px; }
     #animBox { display: none; }
     #soundBtn, #musBtn, #cliBtn { width: 38px; height: 38px; }
-    #lecteur { left: 12px; right: 12px; bottom: 136px; width: auto; max-width: none; }
-    #climat { left: 12px; right: 12px; top: 112px; bottom: auto; width: auto; max-width: none; }
-    #musVolume { display: none; }
+    #lecteur { left: 12px; right: 12px; bottom: 136px; width: auto; max-width: none; flex-wrap: nowrap; }   /* une seule ligne : titre, commandes, fermer */
+    #lecteur .titre { flex: 1 1 0; } #musFermer { order: 5; } #musVolume { display: none; }
+    #climat { left: 12px; right: 12px; top: 132px; bottom: auto; width: auto; max-width: none; }   /* sous le titre, qui tient sur deux lignes */
+    #lecteur button, #cliFermer, #cliPause { width: 38px; height: 38px; } #climat .choix button { height: 38px; }   /* plus faciles à toucher */
+    #slowToast { left: 12px; right: 12px; top: 14px; transform: none; border-radius: 18px; }
   }
   @media (max-width: 1100px) and (min-width: 641px) { #lecteur, #climat { bottom: 84px; } }
-  @media (prefers-reduced-motion: reduce) { #hint i, #lecteur.joue .eq i { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { #hint i, #lecteur.joue .eq i, #tourne.on svg { animation: none; } }
 </style>
 <script type="importmap">
 {
@@ -234,6 +259,10 @@
     <input id="cliHeure" type="range" min="0" max="23.99" step="0.05" value="12" aria-label="Heure du salon">
     <span id="cliMinMax" title="Température la plus basse / la plus haute du jour"></span>
   </div>
+</div>
+<div id="tourne" aria-hidden="true">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M11 18.4h2"/></svg>
+  Tourne ton téléphone
 </div>
 <button id="skip" type="button" hidden>Passer l'intro →</button>
 <div id="slowToast" class="pill" hidden role="alert">
