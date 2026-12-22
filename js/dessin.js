@@ -10,6 +10,30 @@ export const font = (weight, size) => `${weight} ${size}px ${FONT}`;
 export function creerToile(largeur, hauteur) { const c = document.createElement('canvas'); c.width = largeur; c.height = hauteur; return c; }
 export function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2))); }
 
+/** L'image, ronde et à la taille voulue (diamètre en pixels). Elle est réduite par moitiés : d'un seul coup, le navigateur saute des points, et un visage paraît pixelisé. */
+function arrondie(image, taille) {
+  const pretes = image.arrondies || (image.arrondies = new Map());
+  if (pretes.has(taille)) return pretes.get(taille);
+  let cote = Math.min(image.width, image.height), toile = creerToile(cote, cote);
+  toile.getContext('2d').drawImage(image, (cote - image.width) / 2, (cote - image.height) / 2);   // le carré du milieu
+  do {
+    cote = Math.max(taille, Math.ceil(cote / 2));
+    const petite = creerToile(cote, cote), g = petite.getContext('2d');
+    g.imageSmoothingQuality = 'high'; g.drawImage(toile, 0, 0, cote, cote);
+    toile = petite;
+  } while (cote > taille);
+  const g = toile.getContext('2d');
+  g.globalCompositeOperation = 'destination-in'; g.beginPath(); g.arc(taille / 2, taille / 2, taille / 2, 0, 7); g.fill();   // bord lissé
+  if (pretes.size > 7) pretes.clear();   // la fenêtre a souvent changé de taille
+  pretes.set(taille, toile);
+  return toile;
+}
+/** Dessine une photo ronde de rayon `r`, posée pile sur les pixels. `k` : pixels du menu pour une unité de dessin. */
+export function photoRonde(g, image, cx, cy, r, k) {
+  const taille = Math.max(1, Math.round(2 * r * k)), pile = v => Math.round((v - r) * k) / k;
+  g.drawImage(arrondie(image, taille), pile(cx), pile(cy), taille / k, taille / k);
+}
+
 export function drawIcon(g, name, cx, cy, scale, lw, color) {
   g.save();
   g.translate(cx - 12 * scale, cy - 12 * scale); g.scale(scale, scale);
@@ -18,8 +42,19 @@ export function drawIcon(g, name, cx, cy, scale, lw, color) {
   g.restore();
 }
 
+/** Les mots d'un texte. Restent ensemble : « Brauman & K », « 200 000 », et un signe (« · », « : », « ? »…) avec le mot qui le précède. */
+function mots(text) {
+  const M = [];
+  for (const mot of String(text || '').split(/\s+/).filter(Boolean)) {
+    const avant = M[M.length - 1] || '';
+    if (avant && (/^[&·:;?!»€%]$/.test(mot) || /(^|\s)[&«]$/.test(avant) || (/\d$/.test(avant) && /^\d{3}(\D|$)/.test(mot)))) M[M.length - 1] = avant + ' ' + mot;
+    else M.push(mot);
+  }
+  return M;
+}
+
 export function wrap(g, text, maxW) {
-  const words = String(text || '').split(/\s+/).filter(Boolean), lines = [];
+  const words = mots(text), lines = [];
   let line = '';
   for (const w of words) {
     const test = line ? line + ' ' + w : w;
@@ -28,6 +63,13 @@ export function wrap(g, text, maxW) {
   }
   if (line) lines.push(line);
   return lines;
+}
+
+/** Texte sur `lignes` lignes au plus, de longueurs proches (pas de mot tout seul sur la dernière). */
+export function equilibrer(g, text, maxW, lignes) {
+  let lo = 0, hi = maxW;
+  for (let i = 0; i < 12; i++) { const m = (lo + hi) / 2; if (wrap(g, text, m).length <= lignes) hi = m; else lo = m; }
+  return wrap(g, text, hi);
 }
 
 export function clampLines(lines, max) {
@@ -87,6 +129,17 @@ export function libelleDuLien(lien) {
   if (/linkedin\.com/i.test(u)) return 'Voir le profil';
   if (/github\.com/i.test(u)) return 'Voir sur GitHub';
   return 'Ouvrir le lien';
+}
+
+const palette = document.createElement('canvas').getContext('2d');
+/** La même couleur, assombrie si besoin pour qu'un texte blanc s'y lise bien (clarté : 0 = noir, 1 = blanc). */
+export function foncer(couleur, clarte = 0.15) {
+  palette.fillStyle = couleur;   // « orange » ou « #f80 » deviennent #rrggbb
+  const hex = palette.fillStyle;
+  if (hex[0] !== '#') return couleur;   // couleur transparente : laissée telle quelle
+  const c = [1, 3, 5].map(i => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
+  const k = Math.min(1, clarte / (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] + 1e-6));
+  return '#' + c.map(v => Math.round((v * k) ** (1 / 2.2) * 255).toString(16).padStart(2, '0')).join('');
 }
 
 export function initials(name) {

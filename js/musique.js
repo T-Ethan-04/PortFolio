@@ -3,6 +3,7 @@
 //
 //  • Rien ne se lance tout seul : la musique démarre quand le visiteur
 //    clique sur une enceinte (ou sur le bouton ♪ en haut à droite).
+//    Un second clic referme le lecteur et coupe la musique.
 //  • Les morceaux sont listés dans content.json, rubrique "musique" :
 //      "musique": { "volume": 0.6, "pistes": [
 //        { "titre": "…", "artiste": "…", "fichier": "assets/musique/morceau.mp3" } ] }
@@ -504,21 +505,34 @@ export class Musique {
 export function brancherLecteur(musique, $) {
   const boite = $('lecteur'), bouton = $('musBtn');
   const titre = $('musTitre'), artiste = $('musArtiste'), play = $('musPlay'), vol = $('musVolume');
+  const ouvert = () => !boite.hidden;
+  /** ♪ est allumé quand le lecteur est ouvert ; devant la télé, où il ne s'affiche pas, quand la musique joue. */
+  const allume = () => (document.body.classList.contains('tv-mode') ? musique.joue : ouvert());
   vol.value = String(musique.volume);
-  musique.onChange(e => {
+  function rafraichir() {
+    const e = musique.etat();
     titre.textContent = e.titre; artiste.textContent = e.artiste;
+    boite.classList.toggle('joue', e.joue);
     play.classList.toggle('on', e.joue);
     play.setAttribute('aria-label', e.joue ? 'Mettre en pause' : 'Lancer la musique');
-    bouton.classList.toggle('on', e.joue);
-    bouton.setAttribute('aria-pressed', String(e.joue));
-    bouton.title = e.joue ? 'Mettre la musique en pause' : 'Lancer la musique';
-  });
-  const montrer = () => { boite.hidden = false; };
+    bouton.classList.toggle('on', allume());
+    bouton.setAttribute('aria-expanded', String(ouvert()));
+    bouton.title = !allume() ? 'Lancer la musique' : e.joue ? 'Arrêter la musique' : 'Fermer le lecteur de musique';
+  }
+  musique.onChange(rafraichir);
+  /** Le lecteur et la musique vont ensemble : l'ouvrir la lance, le refermer la coupe. */
+  function ouvrir(oui) {
+    boite.hidden = !oui;
+    if (oui) musique.lecture(); else musique.pause();
+    rafraichir();   // la musique pouvait déjà être en pause
+  }
+  const fermer = () => ouvrir(false);
+  const basculer = () => ouvrir(!allume());   // bouton ♪ ou enceinte
   play.addEventListener('click', () => musique.basculer());
   $('musPrev').addEventListener('click', () => musique.precedent());
   $('musNext').addEventListener('click', () => musique.suivant());
-  $('musFermer').addEventListener('click', () => { musique.pause(); boite.hidden = true; });
+  $('musFermer').addEventListener('click', fermer);
   vol.addEventListener('input', () => musique.setVolume(+vol.value));
-  bouton.addEventListener('click', () => { musique.basculer(); montrer(); });
-  return { montrer };
+  bouton.addEventListener('click', basculer);
+  return { ouvert, fermer, basculer, rafraichir };
 }

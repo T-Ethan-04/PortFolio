@@ -36,7 +36,11 @@
   .hero { position: relative; min-height: 560px; display: flex; align-items: flex-end; background: #0b0f1c url(assets/images/apercu.jpg) center 40% / cover no-repeat; }
   .hero::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7,10,20,0) 0%, rgba(7,10,20,.25) 50%, var(--bg) 100%), linear-gradient(90deg, rgba(7,10,20,.8) 0%, rgba(7,10,20,.35) 45%, rgba(7,10,20,0) 75%); }
   .hero .wrap { position: relative; width: 100%; padding-top: 120px; padding-bottom: 34px; }
-  h1 { font-size: clamp(44px, 8vw, 76px); line-height: 1; margin: 0 0 12px; font-weight: 800; letter-spacing: -.03em; }
+  .qui { display: flex; align-items: center; gap: clamp(12px, 2.4vw, 24px); margin: 0 0 12px; }   /* photo (facultative : content.json → profil.photo) et nom */
+  .photo { flex: none; width: clamp(64px, 10vw, 104px); aspect-ratio: 1; border-radius: 50%; object-fit: cover; border: 2px solid rgba(255,255,255,.55); }
+  .photo[hidden] { display: none; }
+  h1 { font-size: clamp(44px, 8vw, 76px); line-height: 1; margin: 0; font-weight: 800; letter-spacing: -.03em; }
+  .photo:not([hidden]) + h1 { font-size: clamp(38px, 8vw, 76px); }
   .titre { margin: 0 0 16px; font-size: 19px; color: #dbe3fb; }
   .accroche { margin: 0 0 18px; font-size: 17px; max-width: 560px; color: #dbe3fb; }
   .dispo { display: inline-flex; align-items: center; gap: 10px; margin: 0; padding: 7px 14px; border-radius: 999px; background: rgba(7,10,20,.6); border: 1px solid rgba(60,220,150,.45); font-size: 15px; font-weight: 500; }
@@ -130,7 +134,7 @@
     .salon small { font-size: 13px; line-height: 1.35; color: #dbe3fb; text-wrap: balance; }
     .salon:not([href]) > * { display: none; }   /* appareil sans 3D : la photo reste, sans bouton */
     .actions .jouer { display: none; }
-    h1 { margin-bottom: 8px; }
+    .qui { margin-bottom: 8px; }
     .titre { font-size: 17px; line-height: 1.45; margin-bottom: 12px; }
     .accroche { font-size: 16px; margin: 18px 0 0; }
     .loc { font-size: 13px; }
@@ -165,8 +169,8 @@
     <small>Mon portfolio s'affiche sur la télé · environ&nbsp;3,5&nbsp;Mo</small>
   </a>
   <div class="wrap">
-    <h1 id="nom">Ethan Tosic</h1>
-    <p class="titre" id="titre">Étudiant en Bachelor AI Applied to Business · Eugenia School</p>
+    <div class="qui"><img class="photo" id="photo" alt="" hidden><h1 id="nom">Ethan Tosic</h1></div>
+    <p class="titre" id="titre">Étudiant en Bachelor AI Applied to Business&nbsp;· Eugenia School</p>
     <p class="accroche" id="accroche"></p>
     <p class="dispo"><span id="recherche">Alternance en IA, data ou automatisation · à partir de septembre 2027</span></p>
     <p class="loc" id="loc"></p>
@@ -232,9 +236,15 @@ try {
   const sections = fin < 0 ? [...reste, ...comp] : [...reste.slice(0, fin), ...comp, ...reste.slice(fin)];
   document.title = `${P.nom} · Portfolio`;
   $('nom').textContent = P.nom;
-  $('titre').textContent = P.titre;
+  if (P.photo) {   // si le fichier manque, rien ne s'affiche
+    const photo = $('photo');
+    photo.onload = () => { photo.hidden = false; };
+    photo.alt = `Photo ${/^[aeiouyhàâéèêëîïôöù]/i.test(P.nom) ? "d'" : 'de '}${P.nom}`; photo.src = P.photo;
+  }
+  const points = t => (t || '').replace(/ · /g, '\u00a0· ');   // une ligne ne commence jamais par le point
+  $('titre').textContent = points(P.titre);
   $('accroche').textContent = P.accroche;
-  $('recherche').textContent = (P.recherche || '').replace(/ · /g, '\u00a0· ');   // le point ne passe jamais seul à la ligne
+  $('recherche').textContent = points(P.recherche);
   $('recherche').parentElement.hidden = !P.recherche;
   $('loc').textContent = [P.localisation, P.permis, P.telephone].filter(Boolean).join(' · ');
   $('copy').textContent = `© ${new Date().getFullYear()} ${P.nom}`;
@@ -323,7 +333,7 @@ try {
   addEventListener('beforeprint', () => document.querySelectorAll('details').forEach(d => d.open = true));
 
   // données structurées pour le référencement
-  const ld = { '@context': 'https://schema.org', '@type': 'Person', name: P.nom, jobTitle: P.titre, description: P.accroche, email: P.email ? 'mailto:' + P.email : undefined, sameAs: Object.values(P.liens).filter(Boolean) };
+  const ld = { '@context': 'https://schema.org', '@type': 'Person', name: P.nom, jobTitle: P.titre, description: P.accroche, email: P.email ? 'mailto:' + P.email : undefined, sameAs: Object.values(P.liens).filter(Boolean), image: P.photo ? new URL(P.photo, location.href).href : undefined };
   document.head.append(el('script', { type: 'application/ld+json', text: JSON.stringify(ld) }));
   if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
 } catch (e) {

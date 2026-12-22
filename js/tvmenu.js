@@ -33,7 +33,7 @@
 import * as THREE from 'three';
 import { pageParagraphs, elementLink } from './content.js';
 import { maintenant } from './eclairage.js';
-import { font, creerToile, rr, drawIcon, wrap, clampLines, ellipsize, fitFont, fitWrap, decouper, iconeDuLien, libelleDuLien, initials } from './dessin.js';
+import { font, creerToile, rr, drawIcon, wrap, equilibrer, clampLines, ellipsize, fitFont, fitWrap, decouper, iconeDuLien, libelleDuLien, initials, foncer, photoRonde } from './dessin.js';
 import { TELEPHONE } from './tvmenu_telephone.js';
 
 const W = 1920, H = 1080;
@@ -43,12 +43,17 @@ export const MENU = {
   vignette: { petite: 220, grande: 300, ecart: 30, bas: 552 },   // vignettes de l'accueil
   lancement: 0.85,   // animation quand on lance une section
   fermeture: 0.38,   // retour à l'accueil
+  // Télé en plein écran : clarté maximale des couleurs d'une section dans le fond animé (0 à 1). Un orange ou un vert clair
+  // y est assombri jusque-là : toutes les sections ont ainsi la même profondeur, et les textes blancs s'y lisent aussi bien.
+  // Là où les rubans de lumière se croisent, leur éclat est retenu (plus « croisement » est grand, plus il l'est).
+  clarte: { fond: 0.18, rubans: 0.26, croisement: 8 },
 };
 const MARGE = 80;
 const ZONE = { x: MARGE, y: 306, w: W - 2 * MARGE, h: 676 };   // zone de contenu d'un écran de section
 /** Format de dessin normal (ordinateur, tablette). Le format « téléphone » est décrit dans tvmenu_telephone.js. */
 const ORDINATEUR = {
   nom: 'ordinateur', W, H, ZONE,
+  fondProfond: true,      // voir MENU.clarte (le format téléphone, lui, pose un voile sombre derrière ses textes)
   barre: W - 46,          // barre de défilement d'une section
   largeurTitre: 1500,     // place du titre pendant le lancement d'une section
   etiquettes: { colonnes: 3, tailles: [1.14, 1.08, 1.02, 0.97, 0.93, 0.89, 0.85, 0.82] },
@@ -119,7 +124,7 @@ export class TVMenu {
     this.w = this.sections.map((_, i) => (i === this.sel ? 1 : 0));   // grossissement des vignettes
     this.scroll = 0; this.scrollTarget = 0;                            // défilement des vignettes
     this.defil = 0; this.defilCible = 0; this.defilMax = 0; this.suivre = false;   // défilement d'une section
-    this.fade = 1; this.hoverTV = 0; this.hoverTarget = 0;
+    this.fade = 1; this.hoverTV = 0; this.hoverTarget = 0; this.proche = 0;
     this.dirty = true;
     this.targetA = new THREE.Color(); this.targetB = new THREE.Color();
     this.setSectionColors(true);
@@ -144,6 +149,7 @@ export class TVMenu {
     const F = telephone ? TELEPHONE : ORDINATEUR;
     if (F === this.F) return;
     this.F = F;
+    this.approcher(this.proche);
     this.finirAnimation();   // une animation commencée dans l'autre format s'arrête net
     this.hover = this.appui = null; this.elan = 0; this.suivre = true;
     this.draw();
@@ -166,6 +172,9 @@ export class TVMenu {
     if (immediate) { this.uniforms.uColA.value.copy(this.targetA); this.uniforms.uColB.value.copy(this.targetB); }
     this.onSection(s);
   }
+
+  /** Télé vue du canapé (0) ou en plein écran (1) : en s'approchant, le fond gagne en profondeur (voir MENU.clarte). */
+  approcher(k) { this.proche = k; this.uniforms.uProfond.value = this.F.fondProfond ? k : 0; }
 
   /** Survol de la télé depuis le salon (léger halo). */
   setHover(on) { this.hoverTarget = on ? 1 : 0; }
@@ -267,13 +276,10 @@ export class TVMenu {
   drawHeader() {
     const g = this.g;
     g.save();
-    g.beginPath(); g.arc(110, 80, 30, 0, 7); g.closePath();
-    if (this.portrait && this.portrait.ok) {
-      g.clip();
-      const im = this.portrait.el, k = Math.max(60 / im.width, 60 / im.height);
-      g.drawImage(im, 110 - im.width * k / 2, 80 - im.height * k / 2, im.width * k, im.height * k);
-    } else {
-      g.fillStyle = '#3d8bff'; g.fill();
+    if (this.portrait && this.portrait.ok) photoRonde(g, this.portrait.el, 110, 80, 30, this.canvas.height / this.F.H);
+    else {
+      g.beginPath(); g.arc(110, 80, 30, 0, 7); g.closePath();
+      g.fillStyle = foncer('#3d8bff', 0.1); g.fill();
       g.fillStyle = '#fff'; g.font = font(700, 24); g.textAlign = 'center';
       g.fillText(initials(this.profil.nom), 110, 81);
     }
@@ -281,18 +287,37 @@ export class TVMenu {
     g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = font(600, 28); g.fillText(this.profil.nom, 156, 81);
     const d = maintenant();   // heure du salon
     g.textAlign = 'right'; g.fillStyle = '#d7e3ff'; g.font = font(500, 28);
-    g.fillText(d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), 1830, 81);
+    g.fillText(d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), W - MARGE, 81);
     g.textAlign = 'left';
-    drawIcon(g, 'gamepad', 1690, 81, 1.25, 2, 'rgba(215,227,255,.85)');
+    drawIcon(g, 'gamepad', 1700, 81, 1.25, 2, 'rgba(215,227,255,.85)');
     g.strokeStyle = 'rgba(215,227,255,.85)'; g.lineWidth = 3; g.lineCap = 'round';
-    for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(1630, 95, 8 + i * 8, -Math.PI * 0.75, -Math.PI * 0.25); g.stroke(); }
-    g.fillStyle = 'rgba(215,227,255,.85)'; g.beginPath(); g.arc(1630, 95, 3, 0, 7); g.fill();
+    for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(1640, 95, 8 + i * 8, -Math.PI * 0.75, -Math.PI * 0.25); g.stroke(); }
+    g.fillStyle = 'rgba(215,227,255,.85)'; g.beginPath(); g.arc(1640, 95, 3, 0, 7); g.fill();
   }
 
-  drawFooter(text) {
-    const g = this.g;
-    g.fillStyle = '#c9d6f5'; g.font = font(500, 24); g.textAlign = 'right';
-    g.fillText(text, W - MARGE, 1040); g.textAlign = 'left';
+  /** Aide du clavier, en bas à droite : des touches et ce qu'elles font, [[touches], texte]. Au doigt, elle n'a pas lieu d'être. */
+  drawFooter(...aides) {
+    if (this.tactile) return;
+    const g = this.g, y = 1038, h = 36, entre = 34;
+    const M = aides.filter(Boolean).map(([touches, texte]) => {
+      g.font = font(600, 20);
+      const T = touches.map(t => ({ t, w: Math.max(h, g.measureText(t).width + 24) }));
+      g.font = font(500, 24);
+      return { T, texte, w: T.reduce((a, c) => a + c.w + 6, 6) + g.measureText(texte).width };
+    });
+    let x = W - MARGE - M.reduce((a, m) => a + m.w, 0) - entre * (M.length - 1);
+    for (const m of M) {
+      g.font = font(600, 20); g.textAlign = 'center'; g.lineWidth = 1.5;
+      for (const { t, w } of m.T) {
+        g.fillStyle = 'rgba(10,20,50,.4)'; rr(g, x, y - h / 2, w, h, 9); g.fill();
+        g.strokeStyle = 'rgba(255,255,255,.4)'; g.stroke();
+        g.fillStyle = '#fff'; g.fillText(t, x + w / 2, y + 1);
+        x += w + 6;
+      }
+      x += 6; g.textAlign = 'left';
+      g.fillStyle = '#d7e3ff'; g.font = font(500, 24); g.fillText(m.texte, x, y + 1);
+      x += g.measureText(m.texte).width + entre;
+    }
   }
 
   // ------------------------------------------------------------------
@@ -338,7 +363,7 @@ export class TVMenu {
       this.a(1);
       drawIcon(g, t.icone, tx + sz / 2, ty + sz / 2, 3.4 + 1.6 * w, 1.5, '#fff');
       // le nom, sous la vignette
-      this.a(0.7 + 0.3 * w);
+      this.a(0.85 + 0.15 * w);
       g.fillStyle = '#fff'; g.textAlign = 'center'; g.font = font(w > 0.5 ? 700 : 500, 25 + 5 * w);
       g.fillText(ellipsize(g, t.label, sz + V.ecart - 10), tx + sz / 2, V.bas + 46);
       g.textAlign = 'left';
@@ -366,7 +391,7 @@ export class TVMenu {
     g.restore();
     this.regions.push({ kind: 'lancer', index: 0, x: MARGE, y: by, w: bw, h: 76 });
 
-    this.drawFooter('✕ Ouvrir     ○ Retour au salon     ← → Choisir');
+    this.drawFooter([['Entrée'], 'Ouvrir'], [['Échap'], 'Retour au salon'], [['←', '→'], 'Choisir']);
   }
 
   drawChevron(cx, cy, ch, kind) {
@@ -482,7 +507,8 @@ export class TVMenu {
     }
     this.base = base;
     g.restore();
-    this.partie('drawFooter', (this.defilMax > 0 ? '↑ ↓ Défiler     ' : '') + '✕ Ouvrir     ○ ' + (this.pile.length ? 'Retour' : 'Accueil') + '     ← → ↑ ↓ Se déplacer');
+    const el = s.elements[this.item], ouvre = this.focus === 'bouton' ? s.bouton : el && this.actionDe(el, this.item);
+    this.partie('drawFooter', ouvre && [['Entrée'], 'Ouvrir'], [['Échap'], this.pile.length ? 'Retour' : 'Accueil'], [['←', '→', '↑', '↓'], 'Se déplacer']);
   }
 
   /** En-tête d'un écran (section ou dossier) : flèche de retour, pastille, titre, bouton de l'écran. */
@@ -552,25 +578,23 @@ export class TVMenu {
     return this.teintes.get(s.id);
   }
 
-  /** Fond d'une carte (verre sombre ; anneau blanc quand elle a le focus). */
+  /** Fond d'une carte : verre sombre ; un peu éclairé, avec un anneau blanc, quand elle a le focus. */
   fondCarte(x, y, w, h, focus) {
     const g = this.g;
+    g.fillStyle = 'rgba(10,20,50,.4)'; rr(g, x, y, w, h, 24); g.fill();
     if (focus) {
-      g.save(); this.ombre('rgba(0,0,0,.4)', 36, 12);
-      g.fillStyle = 'rgba(255,255,255,.15)'; rr(g, x, y, w, h, 24); g.fill(); g.restore();
+      g.fillStyle = 'rgba(255,255,255,.1)'; g.fill();
       g.strokeStyle = '#fff'; g.lineWidth = 4; rr(g, x - 6, y - 6, w + 12, h + 12, 30); g.stroke();
-    } else {
-      g.fillStyle = 'rgba(10,20,50,.4)'; rr(g, x, y, w, h, 24); g.fill();
-      g.strokeStyle = 'rgba(255,255,255,.11)'; g.lineWidth = 1.5; g.stroke();
-    }
+    } else { g.strokeStyle = 'rgba(255,255,255,.11)'; g.lineWidth = 1.5; g.stroke(); }
   }
 
-  /** Surlignage d'une ligne sans cadre (visible seulement quand elle a le focus). */
+  /** Une ligne sans cadre : le même verre éclairé qu'une carte, seulement quand elle a le focus. */
   fondLigne(x, y, w, h, focus) {
     if (!focus) return;
     const g = this.g;
-    g.fillStyle = 'rgba(255,255,255,.1)'; rr(g, x, y, w, h, 20); g.fill();
-    g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 3; g.stroke();
+    g.fillStyle = 'rgba(10,20,50,.4)'; rr(g, x, y, w, h, 20); g.fill();
+    g.fillStyle = 'rgba(255,255,255,.1)'; g.fill();
+    g.strokeStyle = '#fff'; g.lineWidth = 3; g.stroke();
   }
 
   // ---------- "profil" : carte d'identité à gauche, points clés à droite ----------
@@ -582,14 +606,12 @@ export class TVMenu {
     g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = 1.5; g.stroke();
     // photo ou initiales
     const R = 112, py = y0 + 178;
-    g.save(); g.beginPath(); g.arc(cx, py, R, 0, 7); g.closePath();
-    if (this.portrait && this.portrait.ok) {
-      g.clip();
-      const im = this.portrait.el, k = Math.max(2 * R / im.width, 2 * R / im.height);
-      g.drawImage(im, cx - im.width * k / 2, py - im.height * k / 2, im.width * k, im.height * k);
-    } else {
+    g.save();
+    if (this.portrait && this.portrait.ok) photoRonde(g, this.portrait.el, cx, py, R, this.canvas.height / this.F.H);
+    else {
+      g.beginPath(); g.arc(cx, py, R, 0, 7); g.closePath();
       const pg = g.createLinearGradient(cx - R, py - R, cx + R, py + R);
-      pg.addColorStop(0, s.couleurs[0]); pg.addColorStop(1, s.couleurs[1]);
+      pg.addColorStop(0, foncer(s.couleurs[0])); pg.addColorStop(1, foncer(s.couleurs[1]));
       g.fillStyle = pg; g.fill();
       g.fillStyle = '#fff'; g.font = font(800, 82); g.textAlign = 'center'; g.fillText(initials(P.nom), cx, py + 5);
     }
@@ -628,7 +650,8 @@ export class TVMenu {
     y = ZONE.y;
     M.forEach((m, i) => {
       const el = s.elements[i], hh = m.h + 52 + marge, focus = this.aLeFocus(i), action = this.actionDe(el, i);
-      this.fondLigne(x, y + 4, w, hh - 8, focus);
+      const haut = i > 0 ? 4 : 0, bas = i < n - 1 ? 4 : 0;   // la première et la dernière s'alignent sur la carte de gauche
+      this.fondLigne(x, y + haut, w, hh - haut - bas, focus);
       if (i > 0 && !focus && !this.aLeFocus(i - 1)) { g.fillStyle = 'rgba(255,255,255,.13)'; g.fillRect(x + 30, y - 1, w - 60, 2); }
       let ty = y + (hh - m.h) / 2;
       g.fillStyle = accent; g.beginPath(); g.arc(x + 40, ty + 22, 7, 0, 7); g.fill();
@@ -646,49 +669,96 @@ export class TVMenu {
   }
 
   // ---------- "cartes" : grandes cartes (titre, texte, ce qu'ouvre Entrée) ----------
+  // Sur un même écran, toutes ont la même taille de texte (la plus grande pour laquelle rien n'est coupé) ; sur une
+  // même ligne, les textes partent de la même hauteur.
   page_cartes(s) {
     const g = this.g, n = s.elements.length, accent = this.teinte(s);
-    const cols = n <= 1 ? 1 : n <= 4 ? 2 : 3, rows = Math.ceil(n / cols), gap = 28;
+    const cols = n <= 1 ? 1 : n <= 4 || s.elements.some(el => el.dossier) ? 2 : 3, rows = Math.ceil(n / cols), gap = 28;   // des projets : deux par ligne au plus
     const w = (ZONE.w - gap * (cols - 1)) / cols, vis = Math.max(1, Math.min(rows, 2));
     const h = Math.min(400, (ZONE.h - gap * (vis - 1)) / vis);
     this.cols = cols;
+    let M;
+    for (const k of [1, 0.96, 0.93, 0.9, 0.87, 0.84, 0.81]) { M = this.mesurerCartes(s, w, h, cols, k); if (M.tient) break; }
     s.elements.forEach((el, i) => {
-      const x = ZONE.x + (i % cols) * (w + gap), y = ZONE.y + Math.floor(i / cols) * (h + gap);
-      this.fondCarte(x, y, w, h, this.aLeFocus(i));
-      if (el.dossier) { this.carteDossier(el, i, x, y, w, h); this.zoneItem(i, x, y, w, h); return; }
-      g.fillStyle = accent; rr(g, x + 36, y + 42, 6, 40, 3); g.fill();
-      g.fillStyle = '#fff'; g.font = font(700, 36);
-      const tl = clampLines(wrap(g, el.texte, w - 116), 2);
-      tl.forEach((l, k) => g.fillText(l, x + 60, y + 62 + k * 46));
-      const haut = y + 39 + tl.length * 46 + 16;
-      g.font = font(400, 27);
-      const lignes = wrap(g, el.detail || pageParagraphs(el)[0] || '', w - 92);
-      const place = pied => Math.max(1, Math.floor((y + h - pied - haut) / 39));
-      let max = place(30);
-      if (el.page || elementLink(el) || lignes.length > max) {   // il faut la place d'une ligne « Ouvrir »
-        max = place(72);
-        if (lignes.length > max) this.coupes.add(i);
-      }
-      g.fillStyle = '#dbe5ff';
-      clampLines(lignes, max).forEach((l, k) => g.fillText(l, x + 46, haut + 20 + k * 39));
+      const x = ZONE.x + (i % cols) * (w + gap), rangee = Math.floor(i / cols), y = ZONE.y + rangee * (h + gap), focus = this.aLeFocus(i);
+      this.fondCarte(x, y, w, h, focus);
+      if (el.dossier) { this.carteDossier(el, i, x, y, h, M.cartes[i]); this.zoneItem(i, x, y, w, h); return; }
+      const { titre, texte, max } = M.cartes[i], xt = x + M.gauche, yt = y + M.haut;
+      g.fillStyle = accent; rr(g, x + 36, yt + 4, 6, titre.length * M.lhT - 8, 3); g.fill();   // trait de couleur, aussi haut que le titre
+      g.fillStyle = '#fff'; g.font = font(700, M.fT);
+      titre.forEach((l, k) => g.fillText(l, xt, yt + (k + 0.5) * M.lhT));
+      if (texte.length > max) this.coupes.add(i);
+      g.fillStyle = '#dbe5ff'; g.font = font(400, M.fD);
+      const yd = yt + M.titres[rangee] * M.lhT + M.entre;
+      clampLines(texte, max).forEach((l, k) => g.fillText(l, xt, yd + (k + 0.5) * M.lhD));
       const action = this.actionDe(el, i);
       if (action) {
-        g.fillStyle = this.aLeFocus(i) ? '#fff' : accent; g.font = font(600, 25);
-        const libelle = action === 'lien' ? elementLink(el).texte + '  ↗'   // « texteLien » de l'élément, sinon « Ouvrir le lien »
+        g.fillStyle = focus ? '#fff' : accent; g.font = font(600, 25);
+        const libelle = action === 'lien' ? (el.texteLien || libelleDuLien(elementLink(el))) + '  ↗'   // « texteLien » de l'élément, sinon « Ouvrir le PDF », « Voir le profil »…
           : { fiche: 'Ouvrir la fiche  ›', suite: 'Lire la suite  ›' }[action];
-        g.fillText(libelle, x + 46, y + h - 42);
+        g.fillText(libelle, xt, y + h - 42);
       }
       this.zoneItem(i, x, y, w, h);
     });
     return rows * h + (rows - 1) * gap;
   }
 
+  /** Mesure les cartes à l'échelle k : lignes de chaque titre et de chaque texte, et si tout tient. */
+  mesurerCartes(s, w, h, cols, k) {
+    const g = this.g, R = v => Math.round(v * k), M = { fT: R(36), lhT: R(46), fD: R(27), lhD: R(38), gauche: 60, haut: 36, entre: R(14), tient: true };
+    const large = w - M.gauche - 34, cartes = s.elements.filter(el => !el.dossier);
+    g.font = font(700, M.fT);
+    const titres = s.elements.map(el => (cartes.includes(el) ? clampLines(wrap(g, el.texte, large), 2) : []));
+    M.titres = [];   // sur chaque ligne de cartes, le nombre de lignes du titre le plus long
+    titres.forEach((t, i) => { const r = Math.floor(i / cols); M.titres[r] = Math.max(M.titres[r] || 0, t.length); });
+    M.cartes = s.elements.map((el, i) => {
+      if (el.dossier) { const D = this.mesurerDossier(el, w, h, k); if (!D.tient) M.tient = false; return D; }
+      g.font = font(700, M.fT);
+      const deux = M.titres[Math.floor(i / cols)] === 2 && g.measureText(el.texte).width > large * 0.6;   // un titre assez long se met sur deux lignes comme ses voisins
+      const titre = deux && wrap(g, el.texte, large).length <= 2 ? equilibrer(g, el.texte, large, 2) : titres[i];
+      g.font = font(400, M.fD);
+      const texte = wrap(g, el.detail || pageParagraphs(el)[0] || '', large);
+      const place = pied => Math.max(1, Math.floor((h - M.haut - M.titres[Math.floor(i / cols)] * M.lhT - M.entre - pied) / M.lhD));
+      let max = place(30);
+      if (el.page || elementLink(el) || texte.length > max) max = place(66);   // il faut la place d'une ligne « Ouvrir »
+      if (texte.length > max) M.tient = false;
+      return { titre, texte, max };
+    });
+    return M;
+  }
+
+  /**
+   * Mesure la carte d'un dossier à l'échelle k. Seul à l'écran, il a une grande pastille, et ses textes à droite ;
+   * à plusieurs, une petite pastille à côté du nom, et le texte dessous, sur toute la largeur.
+   */
+  mesurerDossier(el, w, h, k) {
+    const g = this.g, D = el.dossier, R = v => Math.round(v * k), seul = w >= 1200;
+    const marge = seul ? 44 : 36, t = seul ? Math.min(h - 88, Math.round(w * 0.26)) : R(88);
+    const fT = R(seul ? 46 : 36), fS = R(seul ? 28 : 26), C = { seul, marge, t, fT, lhT: fT + 10, fS, lhS: fS + 9, fD: R(27), lhD: R(seul ? 39 : 38) };
+    C.xn = marge + t + (seul ? 48 : 24);   // le nom et la phrase : à droite de la pastille
+    const wn = w - C.xn - (seul ? 50 : marge);
+    g.font = font(700, fT); C.nom = clampLines(wrap(g, el.texte, wn), 2).map(l => ellipsize(g, l, wn));
+    g.font = font(500, fS); C.phrase = D.sousTitre ? clampLines(wrap(g, D.sousTitre, wn), 2).map(l => ellipsize(g, l, wn)) : [];
+    const noms = C.nom.length * C.lhT, phrases = C.phrase.length * C.lhS;
+    if (seul) {   // calés sur le haut de la pastille ; « Ouvrir » est posé sur son bas
+      const cap = Math.round(fT * 0.36);   // demi-hauteur d'une majuscule
+      C.yn = marge + cap; C.ys = C.yn + noms - C.lhT + cap + 24;
+      C.xd = C.xn; C.yd = C.ys + (phrases && phrases + 10); C.pied = marge + t - 9;
+    } else {      // centrés sur la pastille ; « Ouvrir » est au pied de la carte, comme sur les autres
+      const haut = marge + Math.max(0, (t - noms - phrases) / 2);
+      C.yn = haut + C.lhT / 2; C.ys = haut + noms;
+      C.xd = marge; C.yd = marge + Math.max(t, noms + phrases) + R(20); C.pied = h - 42;
+    }
+    g.font = font(400, C.fD); C.texte = wrap(g, el.detail || '', w - C.xd - (seul ? 50 : marge));
+    C.max = Math.max(0, Math.floor((C.pied - (seul ? 28 : 34) - C.yd) / C.lhD));
+    C.tient = C.texte.length <= C.max;
+    return C;
+  }
+
   /** Carte d'un dossier : sa pastille (son icône sur son dégradé, comme une vignette de l'accueil), son nom, sa phrase et son texte. */
-  carteDossier(el, i, x, y, w, h) {
-    const g = this.g, D = el.dossier, accent = this.teinte(D);
-    const large = w >= 800;   // la pastille se place à gauche du texte s'il y a la place, sinon au-dessus
-    const t = large ? Math.min(h - 88, Math.round(w * 0.26)) : 84;
-    const px = x + (large ? 44 : 36), py = y + (large ? 44 : 34), r = Math.round(t * 0.2), ech = t / (large ? 60 : 44);
+  carteDossier(el, i, x, y, h, C) {
+    const g = this.g, D = el.dossier, accent = this.teinte(D), { t } = C;
+    const px = x + C.marge, py = y + C.marge, r = Math.round(t * 0.2), ech = t / (C.seul ? 60 : 44);
     const pg = g.createLinearGradient(px, py, px + t, py + t);
     pg.addColorStop(0, D.couleurs[0]); pg.addColorStop(1, D.couleurs[1]);
     g.save(); this.ombre('rgba(0,0,0,.4)', 30, 10);
@@ -696,33 +766,17 @@ export class TVMenu {
     const reflet = g.createLinearGradient(px, py, px, py + t * 0.6);
     reflet.addColorStop(0, 'rgba(255,255,255,.2)'); reflet.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = reflet; rr(g, px, py, t, t, r); g.fill();
-    drawIcon(g, D.icone, px + t / 2, py + t / 2, ech, large ? 1.5 : 1.7, '#fff');
+    drawIcon(g, D.icone, px + t / 2, py + t / 2, ech, C.seul ? 1.5 : 1.7, '#fff');
     this.pastilles[i] = { x: px, y: py, w: t, h: t, r, icone: ech };
 
-    // le nom : aligné sur le haut de la pastille (grande carte), ou centré sur elle (petite carte)
-    const x0 = px + t + (large ? 48 : 22), wT = x + w - (large ? 50 : 36) - x0;
-    const fT = w >= 1200 ? 46 : large ? 38 : 32, lhT = fT + 10, cap = Math.round(fT * 0.36);   // cap : demi-hauteur d'une majuscule
-    g.fillStyle = '#fff'; g.font = font(700, fT);
-    const tl = clampLines(wrap(g, el.texte, wT), 2);
-    const c0 = large ? py + cap : py + t / 2 - (tl.length - 1) * lhT / 2;
-    tl.forEach((l, k) => g.fillText(ellipsize(g, l, wT), x0, c0 + k * lhT));
-    // puis la phrase du dossier (en couleur) et son texte : à droite de la pastille, ou dessous
-    const xc = large ? x0 : x + 40, wc = large ? wT : w - 80;
-    const pied = large ? py + t - 9 : y + h - 42;   // « Ouvrir » : posé sur le bas de la pastille, ou au pied de la carte comme sur les autres
-    let ty = large ? c0 + (tl.length - 1) * lhT + cap + 24 : py + t + 22;
-    if (D.sousTitre) {
-      const fS = large ? 28 : 25, lhS = fS + 9;
-      g.fillStyle = accent; g.font = font(500, fS);
-      const sl = clampLines(wrap(g, D.sousTitre, wc), large ? 2 : 1);
-      sl.forEach((l, k) => g.fillText(ellipsize(g, l, wc), xc, ty + lhS / 2 + k * lhS));
-      ty += sl.length * lhS + 10;
-    }
-    g.font = font(400, 27);
-    const lignes = wrap(g, el.detail || '', wc), max = Math.floor((pied - 28 - ty) / 39);
-    g.fillStyle = '#dbe5ff';
-    if (max >= 1) clampLines(lignes, max).forEach((l, k) => g.fillText(l, xc, ty + 20 + k * 39));
+    g.fillStyle = '#fff'; g.font = font(700, C.fT);
+    C.nom.forEach((l, k) => g.fillText(l, x + C.xn, y + C.yn + k * C.lhT));
+    g.fillStyle = accent; g.font = font(500, C.fS);
+    C.phrase.forEach((l, k) => g.fillText(l, x + C.xn, y + C.ys + (k + 0.5) * C.lhS));
+    g.fillStyle = '#dbe5ff'; g.font = font(400, C.fD);
+    if (C.max) clampLines(C.texte, C.max).forEach((l, k) => g.fillText(l, x + C.xd, y + C.yd + 20 + k * C.lhD));
     g.fillStyle = this.aLeFocus(i) ? '#fff' : accent; g.font = font(600, 25);
-    g.fillText('Ouvrir  ›', xc, pied);
+    g.fillText('Ouvrir  ›', x + C.xd, y + C.pied);
   }
 
   // ---------- "etiquettes" : un titre et ses étiquettes (le détail est découpé aux « · ») ----------
@@ -753,8 +807,8 @@ export class TVMenu {
         g.font = font(500, L.fC);
         for (const c of G.puces) {
           const cx = x + 28 + c.x, cy = y + L.haut + c.rang * (L.ch + L.gc);
-          g.fillStyle = 'rgba(255,255,255,.1)'; rr(g, cx, cy, c.w, L.ch, L.ch / 2); g.fill();
-          g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = 1.5; g.stroke();
+          g.fillStyle = 'rgba(10,20,50,.4)'; rr(g, cx, cy, c.w, L.ch, L.ch / 2); g.fill();   // verre sombre, comme les cartes
+          g.strokeStyle = 'rgba(255,255,255,.26)'; g.lineWidth = 1.5; g.stroke();
           g.fillStyle = '#f2f5ff'; g.fillText(ellipsize(g, c.t, c.w - L.pad + 6), cx + L.pad / 2, cy + L.ch / 2 + 1);
         }
       }
@@ -891,14 +945,13 @@ export class TVMenu {
     const g = this.g, d = this.detail, el = d.el, s = d.section;
     g.save();
     this.a(this.fade);
+    g.fillStyle = 'rgba(4,10,28,.35)'; g.fillRect(0, 0, W, H);   // voile pour la lisibilité
     g.translate(0, (1 - this.fade) * 26);
-    // voile pour la lisibilité
-    g.fillStyle = 'rgba(4,10,28,.35)'; g.fillRect(0, 120, W, H - 120);
     // fil d'Ariane (un clic dessus revient à la section)
     g.font = font(600, 26);
     const bw = g.measureText(s.label).width + 90;
     const pg = g.createLinearGradient(MARGE, 140, MARGE + bw, 190);
-    pg.addColorStop(0, s.couleurs[0]); pg.addColorStop(1, s.couleurs[1]);
+    pg.addColorStop(0, foncer(s.couleurs[0], 0.12)); pg.addColorStop(1, foncer(s.couleurs[1], 0.12));
     g.fillStyle = pg; rr(g, MARGE, 140, bw, 52, 26); g.fill();
     drawIcon(g, s.icone, 112, 166, 1.05, 2.2, '#fff');
     g.fillStyle = '#fff'; g.fillText(s.label, 140, 167);
@@ -938,15 +991,16 @@ export class TVMenu {
     });
     const total = lines.reduce((h, l) => h + (l.spacer || l.lh), 0);
     const viewH = bodyBottom - bodyTop;
-    d.maxScroll = Math.max(0, total - viewH);
+    d.maxScroll = Math.max(0, total + 12 - viewH);   // + 12 : tout en bas, la dernière ligne n'est plus dans la zone où le texte s'efface
     d.scroll = Math.min(Math.max(0, d.scroll), d.maxScroll);
-    g.save(); g.beginPath(); g.rect(70, bodyTop, bodyW + 40, viewH); g.clip();
     let y = bodyTop + 26 - d.scroll;
-    for (const l of lines) {
+    for (const l of lines) {   // en haut et en bas, une ligne s'efface en entier au lieu d'être coupée au milieu
       if (l.spacer) { y += l.spacer; continue; }
-      g.font = l.f; g.fillStyle = l.c; g.fillText(l.t, MARGE, y); y += l.lh;
+      const visible = Math.min(1, (y - bodyTop + 12) / 34, (bodyBottom + 6 - y) / 34);
+      if (visible > 0) { this.a(this.fade * visible); g.font = l.f; g.fillStyle = l.c; g.fillText(l.t, MARGE, y); }
+      y += l.lh;
     }
-    g.restore();
+    this.a(this.fade);
     if (d.maxScroll > 0) { // barre de défilement
       const bx = MARGE + bodyW + 30, th = viewH * viewH / total;
       g.fillStyle = 'rgba(255,255,255,.15)'; rr(g, bx, bodyTop, 6, viewH, 3); g.fill();
@@ -962,7 +1016,7 @@ export class TVMenu {
     d.buttons.forEach((b, i) => {
       g.font = font(700, 30);
       const w = Math.max(260, g.measureText(b.label).width + 90), by = 940;
-      const focused = d.btn === i, hov = this.isHover(b.kind, 0);
+      const focused = !this.tactile && d.btn === i, hov = this.isHover(b.kind, 0);
       const primary = b.kind === 'dlink';
       g.fillStyle = primary ? (hov ? '#d5def6' : '#e8edfb') : `rgba(255,255,255,${hov ? .26 : .14})`;
       rr(g, bx, by, w, 72, 36); g.fill();
@@ -972,7 +1026,7 @@ export class TVMenu {
       bx += w + 28;
     });
     g.restore();
-    this.drawFooter((d.maxScroll > 0 ? '↑ ↓ Défiler     ' : '') + '✕ Valider     ○ Retour');
+    this.drawFooter(link && [['Entrée'], 'Ouvrir'], [['Échap'], 'Retour'], d.maxScroll > 0 && [['↑', '↓'], 'Défiler']);
   }
 
   getImage(src) {
@@ -1323,6 +1377,7 @@ function createScreenMaterial(uiTexture) {
       uBg2: { value: new THREE.Color('#0a1d45') },
       uBoost: { value: 1.12 },
       uHover: { value: 0 },
+      uProfond: { value: 0 },     // 0 = télé vue du canapé, 1 = en plein écran (voir TVMenu.approcher)
       uInterface: { value: 1 },   // téléphone : 0 quand la page affiche elle-même l'interface (tele_page.js)
       uBrut: { value: 0 },        // téléphone : 1 = l'interface garde ses couleurs exactes, comme dans la page ; 0 = couleurs vues du canapé
     },
@@ -1330,7 +1385,7 @@ function createScreenMaterial(uiTexture) {
       varying vec2 vUv;
       void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */`
-      uniform sampler2D uUI; uniform float uTime, uBoost, uHover, uInterface, uBrut;
+      uniform sampler2D uUI; uniform float uTime, uBoost, uHover, uProfond, uInterface, uBrut;
       uniform vec3 uColA, uColB, uBg0, uBg1, uBg2;
       varying vec2 vUv;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -1338,7 +1393,10 @@ function createScreenMaterial(uiTexture) {
         vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
         return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
       }
+      /** En plein écran : même couleur, sans dépasser cette clarté. */
+      vec3 profonde(vec3 c, float clarte) { return c * mix(1.0, min(1.0, clarte / dot(c + 1e-4, vec3(0.2126, 0.7152, 0.0722))), uProfond); }
       void main() {
+        vec3 couleur = profonde(uColA, ${MENU.clarte.fond.toFixed(3)}), rubanA = profonde(uColA, ${MENU.clarte.rubans.toFixed(3)}), rubanB = profonde(uColB, ${MENU.clarte.rubans.toFixed(3)});
         vec2 uv = vUv, p = vec2(uv.x * 1.778, uv.y);
         float t = uTime;
         // dégradé de fond (comme le prototype)
@@ -1346,19 +1404,21 @@ function createScreenMaterial(uiTexture) {
         vec3 col = g < 0.55 ? mix(uBg0, uBg1, g / 0.55) : mix(uBg1, uBg2, (g - 0.55) / 0.45);
         // nappes de couleur lentes
         float n = noise(p * 1.4 + vec2(t * 0.045, -t * 0.03)) * 0.6 + noise(p * 2.9 - vec2(t * 0.035, t * 0.02)) * 0.4;
-        col += uColA * 0.09 * smoothstep(0.35, 0.95, n);
+        col += couleur * 0.09 * smoothstep(0.35, 0.95, n);
         // halo en haut à droite
         vec2 q = (uv - vec2(0.78, 0.86)) * vec2(1.778, 1.0);
-        col += uColA * 0.28 * exp(-dot(q, q) * 2.6);
+        col += couleur * 0.28 * exp(-dot(q, q) * 2.6);
         // rubans de lumière ondulants
+        vec3 rubans = vec3(0.0);
         for (int i = 0; i < 4; i++) {
           float fi = float(i);
           float yy = 0.24 + 0.06 * fi + 0.055 * sin(p.x * 1.6 + t * (0.19 + 0.05 * fi) + fi * 1.9) + 0.02 * sin(p.x * 4.1 - t * 0.31 + fi * 2.7);
           float d = uv.y - yy;
           float along = 0.5 + 0.5 * sin(p.x * 2.0 - t * 0.45 + fi * 1.3);
-          vec3 c = mix(uColA, uColB, 0.5 + 0.5 * sin(fi * 1.7 + p.x * 0.8));
-          col += c * (exp(-d * d * 7000.0) * 0.20 + exp(-d * d * 200.0) * 0.035) * along;
+          vec3 c = mix(rubanA, rubanB, 0.5 + 0.5 * sin(fi * 1.7 + p.x * 0.8));
+          rubans += c * (exp(-d * d * 7000.0) * 0.20 + exp(-d * d * 200.0) * 0.035) * along;
         }
+        col += rubans / (1.0 + uProfond * ${MENU.clarte.croisement.toFixed(1)} * dot(rubans, vec3(0.2126, 0.7152, 0.0722)));
         // scintillements
         vec2 gp = uv * vec2(178.0, 100.0); vec2 id = floor(gp); float h = hash(id);
         float tw = step(0.993, h) * pow(0.5 + 0.5 * sin(t * (0.8 + h * 2.0) + h * 80.0), 6.0);
@@ -1368,7 +1428,9 @@ function createScreenMaterial(uiTexture) {
         #ifdef CINEMA
           ui.a *= uInterface; vec3 fond = col;
         #endif
-        col = mix(col, ui.rgb, ui.a);
+        // en plein écran, les parties transparentes se mélangent au fond comme dans une page web (sinon un voile blanc léger devient gris)
+        vec3 commeUnePage = pow(mix(pow(max(col, 0.0), vec3(1.0 / 2.2)), pow(ui.rgb, vec3(1.0 / 2.2)), ui.a), vec3(2.2));
+        col = mix(mix(col, ui.rgb, ui.a), commeUnePage, uProfond);
         col *= uBoost * (1.0 + 0.12 * uHover);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>

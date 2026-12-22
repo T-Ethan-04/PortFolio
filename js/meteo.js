@@ -44,6 +44,10 @@ export const METEO = {
 
 export const TYPES = ['soleil', 'nuageux', 'pluie', 'neige'];
 
+// Thermostat : heure du salon pour chaque bouton. La ligne du jour, dessous, va de 4 h à 4 h : un quart par bouton.
+const MOMENTS = { matin: 7, midi: 13, soir: 19, nuit: 1 };
+const DEBUT_JOURNEE = 4;
+
 // icônes (format SVG 24 × 24, traits) : servent au panneau et à l'écran du thermostat
 const NUAGE = 'M16.5 14H8a4 4 0 1 1 .7-7.94A5 5 0 0 1 18.4 9 2.6 2.6 0 0 1 16.5 14z';
 export const ICONES = {
@@ -165,7 +169,12 @@ export class Climat {
     this.reelle = false;
     return this.heure;
   }
-  basculerPause() { this.pause = !this.pause; this.signaler(); }
+  /** Le temps s'arrête à cette heure ; sans heure, il passe de nouveau tout seul. */
+  arreterA(h) {
+    this.pause = h != null;
+    if (this.pause) this.regler(h);
+    this.signaler();
+  }
 
   get nuit() { return this.heure < 6.4 || this.heure > 20.4; }
   get nom() { const T = METEO.types[this.type]; return this.nuit ? T.nomNuit : T.nom; }
@@ -364,7 +373,9 @@ export function creerEffetsMeteo(room) {
       uPluie.uCouleur.value.copy(lumiere);
       uNeige.uCouleur.value.copy(lumiere);
       renderer.getDrawingBufferSize(taille);
-      uNeige.uDemiHauteur.value = taille.y / 2;
+      const fin = renderer.surfinesse || 1;   // très haute définition : le salon est dessiné plus fin que l'image (rendu_ordinateur.js)
+      uNeige.uDemiHauteur.value = taille.y / 2 * fin;
+      uPluie.uOpacite.value = Math.min(1, P.opacite * fin);   // un trait de pluie fait toujours un pixel de large : plus fin, il paraîtrait plus pâle
       uVitre.uPluie.value = smooth(0.15, 1, m.pluie);
       uVitre.uGivre.value = smooth(0.2, 1, m.neige);
       uVitre.uLumiere.value.copy(interieur);
@@ -384,9 +395,9 @@ function teinte(temp) {
 
 export function brancherThermostat(climat, room, $) {
   const boite = $('climat'), bouton = $('cliBtn');
-  const icone = $('cliIcone'), temp = $('cliTemp'), info = $('cliInfo'), minmax = $('cliMinMax');
-  const curseur = $('cliHeure'), pause = $('cliPause');
-  const choix = [...boite.querySelectorAll('[data-meteo]')];
+  const icone = $('cliIcone'), temp = $('cliTemp'), info = $('cliInfo'), montre = $('cliMontre'), curseur = $('cliHeure');
+  const choix = [...boite.querySelectorAll('[data-meteo]')], moments = [...boite.querySelectorAll('[data-moment]')];
+  curseur.min = DEBUT_JOURNEE; curseur.max = DEBUT_JOURNEE + 24;
   bouton.insertAdjacentHTML('afterbegin', iconeSVG('thermometre'));
   for (const b of choix) if (b.dataset.meteo !== 'auto') b.insertAdjacentHTML('afterbegin', iconeSVG(b.dataset.meteo));
 
@@ -426,31 +437,41 @@ export function brancherThermostat(climat, room, $) {
   document.fonts && document.fonts.ready.then(() => dessinerEcran(true));
 
   // ---------- panneau ----------
+  /** Moment de la journée à cette heure : chacun occupe un quart de la ligne du jour. */
+  const momentA = h => Object.keys(MOMENTS)[Math.floor(((h - DEBUT_JOURNEE + 24) % 24) / 6)];
+  /** Soleil ou lune sur la poignée de la ligne du jour. */
+  const astre = nom => `url("data:image/svg+xml,${encodeURIComponent(iconeSVG(nom, 2.4).replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"').replace('currentColor', nom === 'lune' ? '#2a3a78' : '#c25a00'))}")`;
   let glisse = false;
   function rafraichir() {
     const t = climat.temperature;
     boite.style.setProperty('--cli', '#' + teinte(t).getHexString());
     if (icone.dataset.nom !== climat.icone) { icone.dataset.nom = climat.icone; icone.innerHTML = iconeSVG(climat.icone); }
     temp.textContent = `${Math.round(t)} °C`;
-    info.textContent = `${climat.nom} · ${formatHeure(climat.heure, 5)}`;
-    minmax.textContent = `${Math.round(climat.journee.min)}° / ${Math.round(climat.journee.max)}°`;
-    if (!glisse) curseur.value = String(climat.heure.toFixed(2));
-    curseur.setAttribute('aria-valuetext', formatHeure(climat.heure, 5));
-    pause.classList.toggle('pause', climat.pause);
-    pause.setAttribute('aria-label', climat.pause ? 'Faire défiler le temps' : 'Arrêter le temps');
-    for (const b of choix) b.setAttribute('aria-pressed', String(climat.auto ? b.dataset.meteo === 'auto' : b.dataset.meteo === climat.type));
+    info.textContent = `${climat.nom} · ${Math.round(climat.journee.min)}° à ${Math.round(climat.journee.max)}°`;
+    const moment = momentA(climat.heure), ciel = climat.nuit ? 'lune' : 'soleil';
+    montre.textContent = formatHeure(climat.heure, 5);
+    if (!glisse) curseur.value = String(((climat.heure - DEBUT_JOURNEE + 24) % 24 + DEBUT_JOURNEE).toFixed(2));
+    curseur.setAttribute('aria-valuetext', `${montre.textContent}, ${moment}`);
+    if (curseur.dataset.ciel !== ciel) { curseur.dataset.ciel = ciel; curseur.style.setProperty('--astre', astre(ciel)); }
+    for (const b of choix) b.setAttribute('aria-pressed', String(b.dataset.meteo === (climat.auto ? 'auto' : climat.type)));
+    for (const b of moments) b.setAttribute('aria-pressed', String(b.dataset.moment === (climat.pause ? moment : 'auto')));
   }
   climat.onChange(rafraichir);
 
   const ouvert = () => !boite.hidden;
-  const montrer = () => { boite.hidden = false; bouton.classList.add('on'); bouton.setAttribute('aria-expanded', 'true'); rafraichir(); };
-  const cacher = () => { boite.hidden = true; bouton.classList.remove('on'); bouton.setAttribute('aria-expanded', 'false'); };
+  function ouvrir(oui) {
+    boite.hidden = !oui;
+    bouton.classList.toggle('on', oui); bouton.setAttribute('aria-expanded', String(oui));
+    document.body.classList.toggle('climat-ouvert', oui);
+    if (oui) rafraichir();
+  }
+  const montrer = () => ouvrir(true), cacher = () => ouvrir(false);
   const basculer = () => (ouvert() ? cacher() : montrer());
   bouton.addEventListener('click', basculer);
   $('cliFermer').addEventListener('click', cacher);
   for (const b of choix) b.addEventListener('click', () => climat.choisir(b.dataset.meteo));
-  pause.addEventListener('click', () => climat.basculerPause());
-  curseur.addEventListener('input', () => { glisse = true; climat.regler(+curseur.value); rafraichir(); });
+  for (const b of moments) b.addEventListener('click', () => climat.arreterA(MOMENTS[b.dataset.moment]));
+  curseur.addEventListener('input', () => { glisse = true; climat.arreterA(+curseur.value); });
   curseur.addEventListener('change', () => { glisse = false; });
   curseur.addEventListener('pointerup', () => { glisse = false; });
 

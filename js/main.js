@@ -5,7 +5,8 @@
 //
 //  Paramètres d'adresse utiles :
 //    ?qualite=haute|moyenne|basse   force une qualité
-//    ?auto=0                        désactive la baisse automatique
+//    ?finesse=2                     très haute définition forcée (de 1 à 2)
+//    ?auto=0                        qualité et finesse ne bougent plus toutes seules
 //    ?rendu=ordinateur|telephone    force l'un des deux moteurs d'image
 //    ?intro=0                       saute l'intro
 //    ?pose                          fige l'animation de l'avatar
@@ -35,6 +36,7 @@ const ROOM_POS_PORTRAIT = new THREE.Vector3(0.45, 1.95, 4.75);   // écran verti
 const roomPos = () => (enHauteur() ? ROOM_POS_PORTRAIT : ROOM_POS).clone();
 const CAMERA_Y_MAX = 2.7;   // la caméra reste sous le plafond (3 m) : pas de vue « par-dessus » le salon
 const INTRO = { pause: 0.9, duree: 3.2, regard: [1.5, 2.3] };   // secondes ; regard : l'avatar regarde le visiteur jusqu'au premier instant, a retrouvé son écran au second
+const PENCHER = { x: 0.34, y: 0.2 };   // tableau vu de près : déplacement de la caméra quand la souris traverse l'écran (mètres)
 const MENU_LARGEUR_MAX = 3840;   // largeur maximale de l'image du menu, en pixels (écrans géants : ses points sont doublés)
 // Télé en plein écran sur un écran tactile (tailles en points de la fenêtre).
 const TACTILE = {
@@ -125,7 +127,6 @@ async function main() {
   const lecteur = brancherLecteur(musique, $);
   musique.setMuet(!sound.enabled);
   musique.onChange(e => {
-    $('lecteur').classList.toggle('joue', e.joue);
     if (e.joue && !sound.enabled) { sound.setEnabled(true); refreshSoundBtn(); musique.setMuet(false); }   // lancer la musique = vouloir du son
   });
   const toggleSound = () => { sound.setEnabled(!sound.enabled); refreshSoundBtn(); musique.setMuet(!sound.enabled); sound.play('focus'); };
@@ -155,7 +156,7 @@ async function main() {
   canvas.addEventListener('webglcontextlost', () => location.replace('simple.html?raison=webgl'));
 
   // ---------- menu télé + salon ----------
-  let room = null, avatar = null, mode = 'loading';   // 'loading' | 'intro' | 'room' | 'flying' | 'tv' | 'debug'
+  let room = null, avatar = null, mode = 'loading';   // 'loading' | 'intro' | 'room' | 'flying' | 'tv' | 'tableau' | 'debug'
   const menu = new TVMenu(content, {
     onAction: a => runAction(a, P),
     onAnnounce: announce,
@@ -173,7 +174,11 @@ async function main() {
   const thermostat = brancherThermostat(eclairage.climat, room, $);
   document.fonts && document.fonts.addEventListener('loadingdone', () => { menu.dirty = true; });   // la police arrive après : les textes sont redessinés
   const telePage = surTelephone ? creerTelePage(menu, canvas) : null;   // au doigt, la télé en plein écran est affichée par la page
-  setInterval(() => { if (!telePage || mode === 'tv') menu.dirty = true; }, 4000);    // horloge de la télé (l'heure du salon défile vite)
+  // horloge de la télé : l'heure du salon défile vite, et le thermostat peut la changer d'un coup
+  const horlogeTele = () => { if (!telePage || mode === 'tv') menu.dirty = true; };
+  let reglage = 0;
+  setInterval(horlogeTele, 4000);
+  eclairage.climat.onChange(() => { clearTimeout(reglage); reglage = setTimeout(horlogeTele, 200); });
   showProgress('Arrivée des meubles', 0.3);
 
   // ---------- caméra ----------
@@ -199,7 +204,7 @@ async function main() {
   const rendu = creerRendu({
     renderer, scene, camera, room, mode: () => mode, cadrerTele: () => cadrerTV(),
     trop: () => { $('slowToast').hidden = false; },   // même au plus léger, l'appareil peine : on propose la version simple
-    qualite: params.get('qualite'), auto: params.get('auto') !== '0',
+    qualite: params.get('qualite'), auto: params.get('auto') !== '0', finesse: +params.get('finesse') || 0, menuMax: MENU_LARGEUR_MAX,
   });
 
   // ---------- installation : chaque élément est mis en place, et la carte graphique s'y prépare, dès qu'il est arrivé ----------
@@ -346,14 +351,14 @@ async function main() {
     return v;
   }
   function fly(pos, tgt, done, versRoulis = 0) {
-    tween = { brut: menu.uniforms.uBrut.value, p0: camera.position.clone(), t0: controls.target.clone(), r0: roulis, p1: pos, t1: tgt, r1: versRoulis, start: performance.now(), dur: 1500, done };
+    tween = { proche: menu.proche, brut: menu.uniforms.uBrut.value, p0: camera.position.clone(), t0: controls.target.clone(), r0: roulis, p1: pos, t1: tgt, r1: versRoulis, start: performance.now(), dur: 1500, done };
   }
   function enterTV() {
     if (mode !== 'room') return;
     mode = 'flying'; controls.enabled = false;
     menu.setHover(false);
     sound.play('enter');
-    musique.setAttenuation(true); document.body.classList.add('tv-mode');
+    musique.setAttenuation(true); body.classList.add('tv-mode'); lecteur.rafraichir();
     menu.dirty = true;      // l'heure affichée est à jour
     const v = cadrerTV();   // le menu prend sa taille définitive dès le départ du vol
     fly(v.pos, v.tgt, () => {
@@ -372,28 +377,77 @@ async function main() {
   }
   function leaveTV() {
     if (mode !== 'tv' && !(tween && tween.versTV)) return;   // on peut aussi faire demi-tour pendant le vol
-    mode = 'flying'; back.classList.remove('on');
+    mode = 'flying';
     rendu.quitterTele();   // retour à la finesse du salon
     menu.hoverAt(null);
     if (telePage) telePage.cacher();
-    sound.play('leave');
-    musique.setAttenuation(false); document.body.classList.remove('tv-mode');
+    musique.setAttenuation(false); body.classList.remove('tv-mode'); lecteur.rafraichir();
     invitation.classList.remove('on');
+    revenir(() => {
+      rendu.retourSalon();
+      menu.setTaille();   // vu du canapé, le menu reprend sa taille de base
+    });
+  }
+  /** Vol de retour vers le canapé. `arrive` : ce qu'il reste à remettre en place une fois arrivé. */
+  function revenir(arrive) {
+    mode = 'flying'; back.classList.remove('on');
+    sound.play('leave');
     suivreNiveau();
     fly(roomPos(), ROOM_TGT.clone(), () => {
-      mode = 'room'; controls.enabled = true; rendu.retourSalon();
-      menu.setTaille();   // vu du canapé, le menu reprend sa taille de base
+      mode = 'room'; controls.enabled = true;
+      arrive();
       look.x = look.y = look.tx = look.ty = 0;
       hintText.textContent = roomHint;
       lastInput = performance.now();
       announce('Retour au salon.');
     });
   }
-  back.addEventListener('click', leaveTV);
+  back.addEventListener('click', () => { if (body.classList.contains('tableau')) quitterTableau(); else leaveTV(); });
+
+  // ---------- le tableau, vu de près ----------
+  let vueDePres = null;   // caméra devant le tableau : { pos, tgt }
+  /** Vue bien de face : la toile, son cadre et sa liseuse, le plus grand possible sans passer sous le bouton « Retour au salon ». */
+  function cadrerTableau() {
+    const { centre, largeur, hauteur, epaisseur, liseuse } = room.tableau;
+    const petit = Math.min(innerWidth, innerHeight) < 560, aCote = innerWidth > innerHeight * 1.25;   // aCote : le bouton tient à gauche du tableau
+    const M = petit ? { haut: 14, bas: aCote ? 16 : 72, cote: 24 } : { haut: 28, bas: aCote ? 44 : 88, cote: 60 };   // marges, en points de la fenêtre
+    const champ = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);   // hauteur vue à un mètre
+    const d = Math.max((hauteur + liseuse) * innerHeight / ((innerHeight - M.haut - M.bas) * champ), largeur * innerHeight / ((innerWidth - 2 * M.cote) * champ));
+    const y = centre.y + liseuse / 2 - (M.bas - M.haut) / 2 * champ * d / innerHeight;
+    vueDePres = { pos: new THREE.Vector3(centre.x, y, centre.z + epaisseur + d), tgt: new THREE.Vector3(centre.x, y, centre.z + epaisseur) };
+    if (mode === 'tableau') { camera.position.copy(vueDePres.pos); controls.target.copy(vueDePres.tgt); camera.lookAt(vueDePres.tgt); }
+    else if (tween && tween.versTableau) { tween.p1.copy(vueDePres.pos); tween.t1.copy(vueDePres.tgt); }
+    return vueDePres;
+  }
+  function voirTableau() {
+    if (mode !== 'room') return;
+    mode = 'flying'; controls.enabled = false;
+    menu.setHover(false);
+    sound.play('enter');
+    body.classList.add('tableau');   // il n'y a plus que lui : les boutons s'effacent
+    const v = cadrerTableau();
+    fly(v.pos.clone(), v.tgt.clone(), () => {
+      mode = 'tableau'; rendu.arriverTableau();
+      look.x = look.y = look.tx = look.ty = 0;
+      back.classList.add('on');
+      canvas.style.cursor = 'zoom-out';
+      announce('Le tableau, vu de près. Échap pour revenir au salon.');
+    });
+    tween.versTableau = true;
+    suivreNiveau();
+  }
+  function quitterTableau() {
+    if (mode !== 'tableau' && !(tween && tween.versTableau)) return;
+    mode = 'flying';
+    rendu.quitterTableau();
+    body.classList.remove('tableau');
+    survol = null; canvas.style.cursor = 'default';
+    revenir(() => {});
+  }
 
   // ---------- bouton ou geste « retour » du téléphone : remonte d'un écran au lieu de quitter le site ----------
-  // Chaque écran ouvert a sa page dans l'historique du navigateur : 0 le salon, 1 l'accueil de la télé, 2 une section, 3 une fiche…
-  const niveau = () => (document.body.classList.contains('tv-mode') ? 1 + menu.profondeur : 0);
+  // Chaque écran ouvert a sa page dans l'historique du navigateur : 0 le salon, 1 l'accueil de la télé (ou le tableau), 2 une section, 3 une fiche…
+  const niveau = () => (body.classList.contains('tableau') ? 1 : body.classList.contains('tv-mode') ? 1 + menu.profondeur : 0);
   let page = (history.state && history.state.niveau) || 0;   // page où se trouve le navigateur
   let enRoute = 0, remontee = false;                          // un déplacement est demandé au navigateur (heure) ; le visiteur remonte
   /** Met l'historique d'accord avec les écrans ouverts, un déplacement à la fois. */
@@ -409,7 +463,7 @@ async function main() {
     enRoute = 0; page = (e.state && e.state.niveau) || 0;
     if (!parNous && page < niveau()) {   // « retour » demandé par le visiteur
       remontee = true;
-      if (page > 0) menu.remonter(page - 1); else leaveTV();
+      if (page > 0) menu.remonter(page - 1); else if (body.classList.contains('tableau')) quitterTableau(); else leaveTV();
       remontee = false;
     }
     suivreNiveau();
@@ -428,13 +482,16 @@ async function main() {
     ray.setFromCamera(ptr, camera);
     return ray.intersectObjects(zones, false)[0];
   }
-  const pickEnceinte = e => pickZones(e, room.enceinte.zones);
-  const pickThermostat = e => pickZones(e, room.thermostat.zones);
-  const thermoHint = isMobile ? 'Touche le thermostat pour changer la météo' : 'Clique sur le thermostat pour changer la météo';
-  let surEnceinte = false, surThermostat = false;
-  musique.onChange(e => {   // texte d'aide à jour si la souris est sur l'enceinte
-    if (surEnceinte) hintText.textContent = e.joue ? 'Clique sur une enceinte pour mettre la musique en pause' : 'Clique sur une enceinte pour lancer la musique';
-  });
+  /** Objets du salon qui réagissent (en plus de la télé), et ce que dit la bulle d'aide quand la souris passe dessus. */
+  const OBJETS = {
+    enceinte: () => 'Clique sur une enceinte pour ' + (!lecteur.ouvert() ? 'lancer la musique' : musique.joue ? 'arrêter la musique' : 'fermer le lecteur'),
+    thermostat: () => "Clique sur le thermostat pour changer la météo et l'heure",
+    tableau: () => 'Clique sur le tableau pour le voir de près',
+  };
+  const objetSous = e => Object.keys(OBJETS).find(nom => pickZones(e, room[nom].zones)) || null;
+  let survol = null;   // objet sous la souris
+  const aider = () => { hintText.textContent = survol ? OBJETS[survol]() : roomHint; };
+  musique.onChange(() => { if (survol === 'enceinte') aider(); });   // texte d'aide à jour si la souris est sur l'enceinte
   let downAt = null, dragging = false;
   const look = { x: 0, y: 0, tx: 0, ty: 0 };   // parallaxe : la caméra suit légèrement la souris
   const aBouge = e => !downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > (e.pointerType === 'mouse' ? 6 : TACTILE.appui);
@@ -480,8 +537,11 @@ async function main() {
     if (aBouge(e)) return;
     downAt = null;
     if (mode === 'intro') return endIntro();
-    if (mode === 'room' && pickEnceinte(e)) { musique.basculer(); lecteur.montrer(); return; }
-    if (mode === 'room' && pickThermostat(e)) { thermostat.basculer(); sound.play('focus'); return; }
+    if (mode === 'tableau') return quitterTableau();
+    const objet = mode === 'room' ? objetSous(e) : null;
+    if (objet === 'enceinte') { lecteur.basculer(); aider(); return; }
+    if (objet === 'thermostat') { thermostat.basculer(); sound.play('focus'); return; }
+    if (objet === 'tableau') return voirTableau();
     const hit = pick(e);
     if (!hit) return;
     if (mode === 'room') enterTV();
@@ -496,32 +556,29 @@ async function main() {
     let pointer = false;
     if (mode === 'tv') pointer = menu.hoverAt(hit ? hit.uv : null);
     else if (mode === 'room') { pointer = !!hit; menu.setHover(pointer); }
-    const enceinte = mode === 'room' && !hit && !!pickEnceinte(e);
-    if (enceinte !== surEnceinte) {
-      surEnceinte = enceinte;
-      hintText.textContent = enceinte ? (musique.joue ? 'Clique sur une enceinte pour mettre la musique en pause' : 'Clique sur une enceinte pour lancer la musique') : roomHint;
-    }
-    const thermo = mode === 'room' && !hit && !enceinte && !!pickThermostat(e);
-    if (thermo !== surThermostat) {
-      surThermostat = thermo;
-      if (!enceinte) hintText.textContent = thermo ? thermoHint : roomHint;
-    }
-    pointer = pointer || enceinte || thermo;
-    canvas.style.cursor = pointer ? 'pointer' : (mode === 'room' ? 'grab' : 'default');
+    const objet = mode === 'room' && !hit ? objetSous(e) : null;
+    if (objet !== survol) { survol = objet; if (mode === 'room') aider(); }
+    canvas.style.cursor = objet === 'tableau' ? 'zoom-in' : pointer || objet ? 'pointer' : { room: 'grab', tableau: 'zoom-out' }[mode] || 'default';
   });
   canvas.addEventListener('pointerleave', () => menu.setHover(false));
   canvas.addEventListener('wheel', e => { lastInput = performance.now(); if (mode === 'tv') { menu.wheel(e.deltaY); e.preventDefault(); } }, { passive: false });
 
   // ---------- clavier ----------
+  // Un bouton cliqué à la souris rend le clavier au salon : Entrée ouvre la télé, comme le dit la bulle d'aide, au lieu de
+  // rappuyer sur ce bouton. Au clavier (Tab, puis Entrée), il garde la main.
+  addEventListener('click', e => { const bouton = e.detail > 0 && e.target.closest('button'); if (bouton) bouton.blur(); });
   addEventListener('keydown', e => {
     lastInput = performance.now();
-    const tag = e.target && e.target.tagName;
+    const tag = e.target && e.target.type !== 'range' && e.target.tagName;   // une ligne à glisser n'a pas besoin d'Entrée
     if (['A', 'BUTTON', 'SELECT', 'INPUT', 'TEXTAREA'].includes(tag) && (e.key === 'Enter' || e.key === ' ')) return;
     if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey) { toggleSound(); return; }
     if (mode === 'intro') {
       if (['Escape', 'Enter', ' '].includes(e.key)) { e.preventDefault(); endIntro(); }
     } else if (mode === 'room') {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enterTV(); }
+      else if (e.key === 'Escape') { thermostat.cacher(); lecteur.fermer(); aider(); }
+    } else if (mode === 'tableau' || (tween && tween.versTableau)) {
+      if (['Escape', 'Backspace', 'Enter', ' '].includes(e.key)) { e.preventDefault(); quitterTableau(); }
     } else if (mode === 'tv') {
       const r = menu.handleKey(e.key);
       if (r) e.preventDefault();
@@ -535,10 +592,11 @@ async function main() {
     rendu.redimensionner();   // la finesse de l'écran change aussi avec le zoom du navigateur ou d'un écran à l'autre
     menu.setFormat(menuEnGros()); body.classList.toggle('tel', menuEnGros());
     if (mode === 'tv' || (tween && tween.versTV)) cadrerTV();
+    if (mode === 'tableau' || (tween && tween.versTableau)) cadrerTableau();
     if (isMobile && enHauteur() !== etaitEnHauteur) {   // le téléphone vient de tourner : le salon se recadre
       etaitEnHauteur = enHauteur();
       if (mode === 'room') { camera.position.copy(roomPos()); controls.update(); }
-      else if (tween && !tween.versTV) tween.p1.copy(roomPos());
+      else if (tween && !tween.versTV && !tween.versTableau) tween.p1.copy(roomPos());
     }
   });
 
@@ -556,7 +614,7 @@ async function main() {
   }
   function loop(heure) {
     requestAnimationFrame(loop);
-    if (surTelephone && uneDeTrop(heure)) return;
+    if (surTelephone ? uneDeTrop(heure) : rendu.tropTot(heure)) return;
     const raw = clock.getDelta(), dt = Math.min(raw, 0.1), t = clock.elapsedTime;
     avatar.update(dt, t);
     menu.update(dt);
@@ -569,6 +627,7 @@ async function main() {
       const k = ease(Math.min((performance.now() - tween.start) / tween.dur, 1));
       camera.position.lerpVectors(tween.p0, tween.p1, k); controls.target.lerpVectors(tween.t0, tween.t1, k);
       if (tween.r0 !== tween.r1) incliner(THREE.MathUtils.lerp(tween.r0, tween.r1, k));   // téléphone tenu droit : la télé tourne en arrivant
+      menu.approcher(THREE.MathUtils.lerp(tween.proche, tween.versTV ? 1 : 0, k));
       if (telePage) menu.uniforms.uBrut.value = THREE.MathUtils.lerp(tween.brut, tween.versTV ? 1 : 0, k);   // l'interface prend peu à peu l'aspect qu'elle a dans la page
       camera.lookAt(controls.target);
       if (k >= 1) { const d = tween.done; tween = null; d && d(); }
@@ -591,8 +650,13 @@ async function main() {
       controls.minPolarAngle = Math.max(1.2, Math.acos(Math.min(1, (CAMERA_Y_MAX - controls.target.y) / recul)));
       controls.update();
       if (camera.position.y > CAMERA_Y_MAX) { camera.position.y = CAMERA_Y_MAX; camera.lookAt(controls.target); }
+    } else if (mode === 'tableau' && !reducedMotion) {   // la caméra suit un peu la souris : on voit le relief de la peinture et l'épaisseur du cadre
+      const kl = 1 - Math.exp(-dt * 2.5);
+      look.x += (look.tx - look.x) * kl; look.y += (look.ty - look.y) * kl;
+      camera.position.set(vueDePres.pos.x + look.x * PENCHER.x, vueDePres.pos.y - look.y * PENCHER.y, vueDePres.pos.z);
+      camera.lookAt(vueDePres.tgt);
     }
-    const onTV = mode === 'tv' || (mode === 'flying' && tween && tween.t1.z < -3);
+    const onTV = mode === 'tv' || !!(tween && tween.versTV);
     if (telePage) telePage.update(dt);
     rendu.dessiner(dt, raw, onTV, telePage && telePage.devant);
   }
@@ -605,7 +669,7 @@ async function main() {
     /** Change la météo : 'soleil', 'nuageux', 'pluie', 'neige' ou 'auto'. */
     meteo: t => eclairage.meteo(t),
     climat: eclairage.climat, thermostat,
-    get mode() { return mode; }, get quality() { return rendu.qualite; }, applyQuality: rendu.regler, enterTV, leaveTV, endIntro,
+    get mode() { return mode; }, get quality() { return rendu.qualite; }, applyQuality: rendu.regler, enterTV, leaveTV, voirTableau, quitterTableau, endIntro,
     /** Débogage : place la caméra librement (console du navigateur). */
     vue(pos, tgt) { mode = 'debug'; intro = null; camera.position.set(...pos); controls.target.set(...tgt); camera.lookAt(controls.target); },
   };

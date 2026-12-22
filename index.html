@@ -116,17 +116,16 @@
   button, a, select { font: 600 14px Inter, system-ui, sans-serif; color: #fff; }
   :focus-visible { outline: 3px solid #9db8ff; outline-offset: 3px; }
   .ui { transition: opacity .6s; }
-  body.intro .ui { opacity: 0; pointer-events: none; }
+  body:is(.intro, .tableau) .ui { opacity: 0; pointer-events: none; }   /* .tableau : le tableau vu de près, seul avec le bouton de retour */
 
   #brand { position: fixed; left: 28px; top: 24px; pointer-events: none; text-shadow: 0 1px 8px rgba(0,0,0,.5); max-width: calc(100vw - 260px); }
   #brand b { display: block; font-size: 18px; font-weight: 700; letter-spacing: .01em; }
   #brand span { display: block; font-size: 13px; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #topLinks { position: fixed; right: 24px; top: 20px; display: flex; gap: 10px; align-items: center; }
   #topLinks a { text-decoration: none; border: 1px solid var(--line); }
-  #topLinks a:hover, #soundBtn:hover { background: rgba(30, 34, 50, .9); }
+  @media (hover: hover) { #topLinks a:hover, #soundBtn:hover, #musBtn:hover, #cliBtn:hover { background: rgba(30, 34, 50, .9); } }   /* à la souris seulement : au doigt, le bouton touché resterait teinté */
   #soundBtn, #musBtn { width: 42px; height: 42px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); cursor: pointer; }
   #musBtn svg { width: 19px; height: 19px; }
-  #musBtn:hover { background: rgba(30, 34, 50, .9); }
   #musBtn.on { background: rgba(255, 179, 110, .28); border-color: rgba(255, 196, 140, .7); }
 
   /* petit lecteur de musique (enceinte) */
@@ -152,11 +151,10 @@
   /* thermostat : bouton du haut + panneau météo (en bas à gauche) */
   #cliBtn { width: 42px; height: 42px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line); cursor: pointer; }
   #cliBtn svg { width: 19px; height: 19px; }
-  #cliBtn:hover { background: rgba(30, 34, 50, .9); }
   #cliBtn.on { background: rgba(142, 197, 255, .25); border-color: rgba(170, 210, 255, .7); }
-  #climat { position: fixed; left: 28px; bottom: 28px; width: 300px; max-width: calc(100vw - 56px); box-sizing: border-box; padding: 12px 12px 12px 14px; border: 1px solid var(--line); border-radius: 18px; z-index: 3; display: flex; flex-direction: column; gap: 10px; transition: opacity .4s; }
+  #climat { position: fixed; left: 28px; bottom: 28px; width: 300px; max-width: calc(100vw - 56px); box-sizing: border-box; padding: 12px 14px; border: 1px solid var(--line); border-radius: 18px; z-index: 3; display: flex; flex-direction: column; gap: 14px; transition: opacity .4s; }
   body.tv-mode #climat { opacity: 0; pointer-events: none; }
-  #climat .tete, #climat .temps { display: flex; align-items: center; gap: 10px; }
+  #climat .tete { display: flex; align-items: center; gap: 10px; }
   #climat .icone { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.08); color: var(--cli, #ffd08a); transition: color .6s; }
   #climat .icone svg { width: 21px; height: 21px; }
   #climat .titre { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
@@ -165,14 +163,22 @@
   #climat button { border: 0; padding: 0; cursor: pointer; color: #fff; background: rgba(255,255,255,.08); display: grid; place-items: center; }
   #climat button:hover { background: rgba(255,255,255,.2); }
   #climat svg { width: 16px; height: 16px; }
-  #cliFermer, #cliPause { flex: none; width: 32px; height: 32px; border-radius: 50%; }
-  #climat .choix { display: flex; gap: 6px; }
-  #climat .choix button { flex: 1; height: 32px; border-radius: 10px; font-size: 12px; }
+  #cliFermer { flex: none; width: 32px; height: 32px; border-radius: 50%; }
+  #climat .nom { display: block; margin-bottom: 7px; font-size: 12px; font-weight: 600; opacity: .8; }
+  #climat .choix { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; align-items: center; }   /* les deux rangées de boutons et la ligne du jour partagent les mêmes colonnes */
+  #climat .choix button { height: 32px; border-radius: 10px; font-size: 12px; }
   #climat .choix button[aria-pressed="true"] { background: rgba(142, 197, 255, .28); box-shadow: inset 0 0 0 1px rgba(170, 210, 255, .7); }
-  #cliPause .lire, #cliPause.pause .pause { display: none; }
-  #cliPause.pause .lire { display: inline; }
-  #cliHeure { flex: 1; min-width: 0; accent-color: #8ec5ff; }
-  #cliMinMax { flex: none; font-size: 11px; opacity: .7; font-variant-numeric: tabular-nums; }
+  /* la ligne du jour, de 4 h à 4 h : ses couleurs sont celles du ciel, chaque quart est sous son bouton */
+  #cliMontre { font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+  #climat .jour { grid-column: 2 / -1; position: relative; height: 26px; }
+  #climat .jour::before { content: ''; position: absolute; left: 0; right: 0; top: 8px; height: 10px; border-radius: 5px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.22);
+    background: linear-gradient(90deg, #17204a, #26326e 8%, #e98f62 12.5%, #9cc4e6 18%, #6fb3ee 34%, #7fb8ea 54%, #f0a058 61%, #e27748 64%, #6d4f9c 68%, #1d2756 73%, #131b40); }
+  #cliHeure { --poignee: 24px; position: absolute; inset: 0 calc(var(--poignee) / -2); width: calc(100% + var(--poignee)); height: 100%; margin: 0; background: none; -webkit-appearance: none; appearance: none; cursor: pointer; }
+  #cliHeure::-webkit-slider-runnable-track { height: 100%; display: flex; align-items: center; background: none; }
+  #cliHeure::-moz-range-track { height: 100%; background: none; }
+  #cliHeure::-webkit-slider-thumb { -webkit-appearance: none; width: var(--poignee); height: var(--poignee); border-radius: 50%; background: #fff var(--astre) center / 16px no-repeat; box-shadow: 0 1px 5px rgba(0,0,0,.55); }
+  #cliHeure::-moz-range-thumb { width: var(--poignee); height: var(--poignee); border: 0; border-radius: 50%; background: #fff var(--astre) center / 16px no-repeat; box-shadow: 0 1px 5px rgba(0,0,0,.55); }
+  #cliHeure:focus { outline: none; } #cliHeure:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px #8ec5ff; } #cliHeure:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px #8ec5ff; }
   #soundBtn svg { width: 20px; height: 20px; }
   #soundBtn .x { display: none; }
   #soundBtn.off .w { display: none; }
@@ -180,8 +186,8 @@
   #animBox { display: flex; gap: 8px; align-items: center; font-size: 13px; }
   #animBox select { background: #141826; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-weight: 500; }
 
-  #hint { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; font-size: 14px; font-weight: 500; transition: opacity .5s; max-width: calc(100vw - 60px); }
-  #hint.off { opacity: 0; }
+  #hint { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); width: max-content; display: flex; gap: 10px; align-items: center; font-size: 14px; font-weight: 500; transition: opacity .5s; max-width: calc(100vw - 60px); }
+  #hint.off, body.tv-mode #hint:not(.bouton) { opacity: 0; }   /* au clavier, l'aide est écrite sur la télé (au doigt, elle reste ici) */
   #hint i { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid #9db8ff; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 11px; font-weight: 700; box-sizing: border-box; animation: pulse 2.4s ease-in-out infinite; }
   @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(157,184,255,.5); } 50% { box-shadow: 0 0 0 6px rgba(157,184,255,0); } }
   #back, #skip { position: fixed; bottom: 28px; padding: 11px 20px; border-radius: 999px; border: 1px solid var(--line); background: var(--glass); cursor: pointer; transition: opacity .4s; z-index: 3; }
@@ -189,6 +195,11 @@
   #back.on { opacity: 1; pointer-events: auto; }
   #skip { right: 28px; }
   #back:hover, #skip:hover { background: rgba(30, 34, 50, .9); }
+
+  /* devant la télé, le nom est déjà écrit sur l'écran et le thermostat n'a rien à montrer : ils s'effacent pendant le vol */
+  #cliBtn { transition: opacity .5s, visibility .5s; }
+  body.tv-mode :is(#brand, #cliBtn) { opacity: 0; }
+  body.tv-mode #cliBtn { visibility: hidden; }
 
   /* téléphone, télé en plein écran : le menu a sa propre flèche de retour, plus rien ne passe par-dessus la télé */
   body.tel.tv-mode :is(#brand, #topLinks, #hint, #back) { opacity: 0; pointer-events: none; }
@@ -251,11 +262,13 @@
     #soundBtn, #musBtn, #cliBtn { width: 38px; height: 38px; }
     #lecteur { left: 12px; right: 12px; bottom: 136px; width: auto; max-width: none; flex-wrap: nowrap; }   /* une seule ligne : titre, commandes, fermer */
     #lecteur .titre { flex: 1 1 0; } #musFermer { order: 5; } #musVolume { display: none; }
-    #climat { left: 12px; right: 12px; top: 132px; bottom: auto; width: auto; max-width: none; }   /* sous le titre, qui tient sur deux lignes */
-    #lecteur button, #cliFermer, #cliPause { width: 38px; height: 38px; } #climat .choix button { height: 38px; }   /* plus faciles à toucher */
+    #climat { left: 12px; right: 12px; top: 62px; bottom: auto; width: auto; max-width: none; gap: 11px; padding: 10px 14px; }   /* à la place du nom, pour laisser voir la télé */
+    body.climat-ouvert #brand { opacity: 0; }
+    #lecteur button, #cliFermer { width: 38px; height: 38px; } #climat .choix button { height: 38px; }   /* plus faciles à toucher */
     #slowToast { left: 12px; right: 12px; top: 14px; transform: none; border-radius: 18px; }
   }
   @media (max-width: 1100px) and (min-width: 641px) { #lecteur, #climat { bottom: 84px; } }
+  @media (max-height: 400px) { body.climat-ouvert #brand { opacity: 0; } }   /* téléphone couché : le panneau monte jusqu'au nom */
   @media (prefers-reduced-motion: reduce) { #hint i, #lecteur.joue .eq i, #tourne.on svg { animation: none; } }
 </style>
 </head>
@@ -285,10 +298,10 @@
   <label id="animBox" class="pill" hidden>Animation
     <select id="anim"><option value="">Assis (procédurale)</option></select>
   </label>
-  <button id="cliBtn" class="pill" type="button" aria-expanded="false" aria-controls="climat" title="Thermostat : météo et heure du salon">
+  <button id="cliBtn" class="pill" type="button" aria-expanded="false" aria-controls="climat" title="Thermostat : météo et moment de la journée">
     <span class="sr-only">Thermostat</span>
   </button>
-  <button id="musBtn" class="pill" type="button" aria-pressed="false" title="Lancer la musique">
+  <button id="musBtn" class="pill" type="button" aria-expanded="false" aria-controls="lecteur" title="Lancer la musique">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
     <span class="sr-only">Musique</span>
   </button>
@@ -310,23 +323,33 @@
   <input id="musVolume" type="range" min="0" max="1" step="0.01" value="0.6" aria-label="Volume de la musique">
   <button id="musFermer" type="button" aria-label="Arrêter la musique et fermer le lecteur"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
-<div id="climat" class="pill ui" role="region" aria-label="Thermostat : météo et heure du salon" hidden>
+<div id="climat" class="pill ui" role="region" aria-label="Thermostat : météo et moment de la journée" hidden>
   <div class="tete">
     <span id="cliIcone" class="icone" aria-hidden="true"></span>
-    <div class="titre"><b id="cliTemp">— °C</b><span id="cliInfo"></span></div>
+    <div class="titre"><b id="cliTemp">— °C</b><span id="cliInfo" title="Températures la plus basse et la plus haute de la journée"></span></div>
     <button id="cliFermer" type="button" aria-label="Fermer le thermostat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
-  <div class="choix" role="group" aria-label="Météo">
-    <button type="button" data-meteo="auto" aria-pressed="true" title="Une météo au hasard chaque jour">Auto</button>
-    <button type="button" data-meteo="soleil" aria-pressed="false" title="Grand soleil"><span class="sr-only">Grand soleil</span></button>
-    <button type="button" data-meteo="nuageux" aria-pressed="false" title="Nuageux"><span class="sr-only">Nuageux</span></button>
-    <button type="button" data-meteo="pluie" aria-pressed="false" title="Pluie"><span class="sr-only">Pluie</span></button>
-    <button type="button" data-meteo="neige" aria-pressed="false" title="Neige"><span class="sr-only">Neige</span></button>
+  <div class="bloc" role="group" aria-labelledby="cliMeteo">
+    <span id="cliMeteo" class="nom">Météo</span>
+    <div class="choix">
+      <button type="button" data-meteo="auto" aria-pressed="true" title="Une météo au hasard chaque jour">Auto</button>
+      <button type="button" data-meteo="soleil" aria-pressed="false" title="Grand soleil"><span class="sr-only">Grand soleil</span></button>
+      <button type="button" data-meteo="nuageux" aria-pressed="false" title="Nuageux"><span class="sr-only">Nuageux</span></button>
+      <button type="button" data-meteo="pluie" aria-pressed="false" title="Pluie"><span class="sr-only">Pluie</span></button>
+      <button type="button" data-meteo="neige" aria-pressed="false" title="Neige"><span class="sr-only">Neige</span></button>
+    </div>
   </div>
-  <div class="temps">
-    <button id="cliPause" type="button" aria-label="Arrêter le temps"><svg class="pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg><svg class="lire" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg></button>
-    <input id="cliHeure" type="range" min="0" max="23.99" step="0.05" value="12" aria-label="Heure du salon">
-    <span id="cliMinMax" title="Température la plus basse / la plus haute du jour"></span>
+  <div class="bloc" role="group" aria-labelledby="cliMoment">
+    <span id="cliMoment" class="nom">Moment de la journée</span>
+    <div class="choix">
+      <button type="button" data-moment="auto" aria-pressed="true" title="Le temps passe tout seul">Auto</button>
+      <button type="button" data-moment="matin" aria-pressed="false">Matin</button>
+      <button type="button" data-moment="midi" aria-pressed="false">Midi</button>
+      <button type="button" data-moment="soir" aria-pressed="false">Soir</button>
+      <button type="button" data-moment="nuit" aria-pressed="false">Nuit</button>
+      <b id="cliMontre"></b>
+      <div class="jour"><input id="cliHeure" type="range" step="0.05" aria-label="Heure du salon"></div>
+    </div>
   </div>
 </div>
 <div id="tourne" aria-hidden="true">
