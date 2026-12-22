@@ -7,7 +7,14 @@ Une **version simple** (`simple.html`), lisible partout et bien référencée, e
 /index.html          la scène 3D (un téléphone est d'abord envoyé vers la version simple, voir la partie 8)
 /simple.html         la version simple et accessible (celle à envoyer aux recruteurs pressés)
 /content.json        ← TOUT le texte du portfolio (le seul fichier à modifier au quotidien)
-/js/main.js          chargement, caméra, intro, clavier/souris, qualité
+/js/main.js          caméra, intro, clavier/souris, passage du salon à la télé
+/js/fichiers.js      la liste des fichiers du salon et leur téléchargement (version complète, ou allégée pour les téléphones)
+/js/preparation.js   prépare la carte graphique pendant que les fichiers arrivent (ouverture plus rapide)
+/js/rendu_ordinateur.js  l'image du salon sur ordinateur : effets, trois niveaux de qualité
+/js/rendu_telephone.js   l'image du salon sur téléphone et tablette : finesse choisie selon l'appareil
+/js/halos.js         le halo des lumières vives sur téléphone
+/js/cinema.js        réglages de l'image communs aux deux (vignettage, grain, halo)
+/js/tele_page.js     la télé en plein écran sur téléphone : le menu est affiché par la page, donc parfaitement net
 /js/scene.js         le salon (meubles, lumières, ambiance) + ressources 3D
 /js/avatar.js        l'avatar, sa pose assise (objet POSE), son visage (objet VISAGE) et la manette
 /js/cheveux.js       la coupe de cheveux de l'avatar (objet COUPE)
@@ -15,13 +22,14 @@ Une **version simple** (`simple.html`), lisible partout et bien référencée, e
 /js/tvmenu_telephone.js  le même menu, redessiné en plus gros pour les téléphones
 /js/dessin.js        les outils de dessin partagés par ces deux menus (textes, icônes)
 /js/sound.js         les sons d'interface (synthétisés, aucun fichier audio)
-/js/effects.js       le rendu « cinéma » (vignettage, grain)
+/js/effects.js       le rendu « cinéma » de l'ordinateur (vignettage, grain, contours lissés)
 /js/eclairage.js     la lumière selon l'heure et la météo (réglages dans l'objet ECLAIRAGE)
 /js/meteo.js         journées qui défilent, météo, température, pluie/neige, thermostat (objet METEO)
 /js/musique.js       les enceintes : lecteur et ambiances composées en direct (lo-fi, slow au saxo)
 /js/content.js       lecture de content.json (partagé avec simple.html)
 /js/icons.js         les icônes des sections
 /assets/             ton avatar, le CV, les modèles 3D, textures, éclairage, images
+/assets/telephone/   les mêmes modèles et textures, allégés pour les téléphones
 ```
 
 ---
@@ -36,6 +44,8 @@ Pour mettre **ton** avatar, remplace simplement ce fichier : il sera posé sur l
 1. Crée ton avatar à partir de tes photos sur **Avaturn** (avaturn.me) ou **MetaPerson** (metaperson.avatarsdk.com).
 2. Exporte-le au format **GLB** (corps entier, avec squelette).
 3. Renomme le fichier `avatar.glb` et place-le dans `assets/`.
+4. Les téléphones utilisent une version allégée de l'ancien avatar : dans `js/fichiers.js`, à la ligne `'assets/avatar.glb'`,
+   ne laisse que le premier nombre (par exemple `[2654]`). Ils prendront alors ton nouveau fichier.
 
 Le site reconnaît les squelettes Avaturn, MetaPerson, Mixamo, 3ds Max « Biped » et les anciens fichiers Ready Player Me
 (le service Ready Player Me a fermé en janvier 2026).
@@ -248,6 +258,7 @@ un grand tapis, une table basse noire, un pouf et un fauteuil.
 | `assets/textures/tapis/` | laine du tapis |
 | `assets/textures/mur/`, `bois/`, `tissu/` | reliefs fins du plâtre, du bois et du tissu (`normale.jpg`) |
 | `assets/hdri/salon.exr` | éclairage d'ambiance et reflets réalistes |
+| `assets/telephone/` | les mêmes modèles et textures, en plus léger, pour les téléphones et les tablettes (3 Mo au lieu de 7,5) |
 | `assets/images/apercu.jpg` | photo du salon, 1200 × 630 (version simple sur ordinateur, et image affichée quand on partage le lien) |
 | `assets/images/salon-telephone.jpg` | photo du salon, en haut de la version simple sur téléphone. Ces deux photos sont à refaire si le salon, l'avatar ou l'accueil de la télé change |
 
@@ -255,12 +266,12 @@ Les couleurs des modèles se changent dans `"teintes"` (dans `OPTIONAL_ASSETS`, 
 La forêt vue par la baie est dessinée en code et change avec l'heure (voir la partie 7).
 
 Tout est **facultatif** : si un fichier manque, la version dessinée en code est utilisée.
+Les fichiers du salon sont **listés dans `js/fichiers.js`** : un fichier ajouté ou renommé doit l'être aussi dans cette liste, avec son poids en Ko.
+Le deuxième nombre d'une ligne est le poids de la version allégée des téléphones : si tu remplaces un fichier, efface ce nombre pour qu'ils prennent le nouveau.
 Pour changer de décor, remplace un fichier en gardant son nom, ou modifie `OPTIONAL_ASSETS` en haut de `js/scene.js` :
 `"remplace"` remplace un objet dessiné en code (`canape`, `plante` ou `lampe`), `"position": [x, z]` ajoute un objet,
 `"rotation"` l'oriente (en degrés) et `"echelle"` règle sa taille (`1` = taille réelle, `"ajuster"` = taille de l'objet remplacé).
 Ressources gratuites : [Poly Haven](https://polyhaven.com) (HDRI `.hdr`, textures, modèles), en version 1K pour rester léger.
-
-> Des messages « 404 » dans la console du navigateur sont normaux : le site vérifie simplement si les fichiers facultatifs existent.
 
 ---
 
@@ -334,19 +345,21 @@ La musique baisse quand on navigue dans la télé, et le bouton son la coupe.
 
 ## 8. Qualité, performance et accessibilité
 
-- **3 niveaux de qualité** (`haute`, `moyenne`, `basse`) : ombres, occlusion ambiante, halo lumineux, rendu cinéma, poussière dans la lumière et résolution. Les téléphones démarrent en `moyenne` ; si les images par seconde chutent, la qualité baisse toute seule, puis la version simple est proposée.
-- **Image fine** : en qualité `haute`, le salon est calculé à la pleine finesse de l'écran (réglage `pixelRatio` dans `js/main.js`, 2 pixels par point au maximum) et ses contours sont lissés (`msaa`). Seul le dessin du salon est lissé, pas chaque effet (`PasseScene` dans `js/effects.js`) : la carte graphique travaille moins qu'avant pour une image plus nette.
-- **Menu net** : quand la télé est en plein écran, l'image est calculée plus finement et le menu est dessiné à la taille exacte qu'il occupe à l'écran (réglages `pixelRatioTV` dans `js/main.js`). Si l'ordinateur peine, c'est ce réglage qui est abandonné en premier, avant toute baisse de qualité.
-- Paramètres utiles dans l'adresse : `?3d` (ouvre le salon sur téléphone, sans passer par la version simple), `?qualite=basse`, `?auto=0` (pas de baisse automatique), `?intro=0` (sans intro), `?pose` (animation figée), `?heure=12` (heure du salon), `?meteo=pluie` (météo).
+- **3 niveaux de qualité sur ordinateur** (`haute`, `moyenne`, `basse`) : ombres, occlusion ambiante, halo lumineux, rendu cinéma, poussière dans la lumière et résolution. Si les images par seconde chutent, la qualité baisse toute seule, puis la version simple est proposée. Pour les téléphones, voir plus bas.
+- **Image fine** : en qualité `haute`, le salon est calculé à la pleine finesse de l'écran (réglage `pixelRatio` dans `js/rendu_ordinateur.js`, 2 pixels par point au maximum) et ses contours sont lissés (`msaa`). Seul le dessin du salon est lissé, pas chaque effet (`PasseScene` dans `js/effects.js`) : la carte graphique travaille moins qu'avant pour une image plus nette.
+- **Menu net** : quand la télé est en plein écran, l'image est calculée plus finement et le menu est dessiné à la taille exacte qu'il occupe à l'écran (réglages `pixelRatioTV` dans `js/rendu_ordinateur.js`). Si l'ordinateur peine, c'est ce réglage qui est abandonné en premier, avant toute baisse de qualité.
+- **Ouverture rapide** : tous les fichiers sont demandés dès la première seconde (`js/fichiers.js`), et la carte graphique prépare chaque objet dès qu'il arrive, sans attendre les autres (`js/preparation.js`).
+- Paramètres utiles dans l'adresse : `?3d` (ouvre le salon sur téléphone, sans passer par la version simple), `?qualite=basse`, `?auto=0` (pas de baisse automatique), `?intro=0` (sans intro), `?pose` (animation figée), `?heure=12` (heure du salon), `?meteo=pluie` (météo). Pour vérifier après une modification du code : `?verifier` (signale les erreurs graphiques dans la console), `?rendu=telephone` ou `?rendu=ordinateur` (force l'un des deux moteurs d'image), `?fichiers=complets` (le téléphone prend les fichiers de l'ordinateur).
 - Pluie et neige sont animées par la carte graphique ; en qualité basse, il y a deux fois moins de gouttes et de flocons.
 - **Sans WebGL** (vieux appareil) : redirection automatique vers `simple.html`.
 - **Clavier** : `Entrée` ouvre la télé · sur l'accueil, `← →` choisissent une vignette et `Entrée` la lance · dans une section, `← → ↑ ↓` se déplacent, `Entrée` ouvre un élément (fiche ou lien) et `↑` depuis la première ligne atteint le bouton de la section · `Échap` revient en arrière (fiche → section → accueil → salon) · `M` coupe ou remet le son. L'intro se passe avec `Échap` ou le bouton *Passer*.
 - Le contenu de la télé est lu par les lecteurs d'écran, le lien **Version simple** est toujours visible, et les animations sont réduites si le visiteur l'a demandé dans son système.
-- Poids : environ 8 Mo pour le salon complet, 0,3 Mo pour la version simple.
+- Poids : environ 8 Mo pour le salon sur ordinateur, 3,4 Mo sur téléphone, 0,3 Mo pour la version simple.
 
 ### Sur téléphone
 - **On arrive sur la version simple**, bien plus légère. En haut, la photo du salon et le bouton « Entrer dans le salon 3D » ouvrent la scène 3D (`index.html?3d`). Les tablettes et les ordinateurs arrivent directement dans le salon.
-- **Le menu de la télé passe en gros** (`js/tvmenu_telephone.js`) : mêmes sections, mêmes textes, mais des lettres deux fois plus grandes et rien de coupé ; le contenu défile au doigt.
+- **L'image est aussi fine que l'écran** (`js/rendu_telephone.js`) : le salon est dessiné en une seule fois, à la finesse de l'écran si le téléphone suit. Le site chronomètre quelques images pendant le chargement pour choisir, puis corrige si le téléphone chauffe. Réglages : objet `REGLAGES`, en haut du fichier.
+- **Le menu de la télé passe en gros** (`js/tvmenu_telephone.js`) : mêmes sections, mêmes textes, mais des lettres deux fois plus grandes et rien de coupé ; le contenu défile au doigt. En plein écran, c'est la page qui l'affiche (`js/tele_page.js`) : le texte est aussi net que sur n'importe quel site.
 - **Téléphone tenu droit** : la télé s'affiche tournée, comme une vidéo, et un message invite à tourner le téléphone.
 - **Le bouton ou le geste « retour »** remonte d'un écran (fiche → section → accueil → salon) au lieu de quitter le site.
 - Réglages : objet **`TACTILE`**, en haut de `js/main.js` (taille à partir de laquelle le menu passe en gros, marge autour de la télé, élan du défilement).
@@ -357,6 +370,7 @@ La musique baisse quand on navigue dans la télé, et le bouton son la coupe.
 
 Le titre et la description affichés par Google et lors d'un partage de lien sont dans les balises `<title>` et `<meta name="description">` au début de `index.html` et `simple.html`. Ce sont les seules lignes de HTML que tu pourrais vouloir changer (par exemple si ta recherche d'alternance évolue).
 `simple.html` est la page la mieux lue par les moteurs de recherche : c'est elle qu'il vaut mieux envoyer aux recruteurs pressés.
+L'image montrée lors d'un partage est `assets/images/apercu.jpg` (1200 × 630), annoncée par les balises `og:image` des deux pages.
 
 ---
 
@@ -368,6 +382,7 @@ Le titre et la description affichés par Google et lors d'un partage de lien son
 | « Impossible de lire content.json » en local | ne pas ouvrir le fichier par double-clic : voir la partie 3 |
 | Le mannequin reste à la place de ton avatar | `assets/avatar.glb` absent ou mal nommé (les majuscules comptent sur GitHub) ; sinon regarde la console (F12) |
 | L'avatar flotte ou s'enfonce dans le canapé | ajuste `POSE.placement.assise` |
+| Un fichier ajouté ou remplacé dans `assets/` n'apparaît pas (ou seulement sur ordinateur) | mets à jour sa ligne dans `js/fichiers.js` (voir la partie 6) |
 | Mes changements n'apparaissent pas en ligne | attends 1 à 2 minutes puis recharge avec Ctrl + F5 |
 | Le site est lent sur un vieil ordinateur | il baisse sa qualité seul ; sinon ajoute `?qualite=basse` ou utilise `simple.html` |
 | Pas de son | clique une fois dans la page (les navigateurs l'exigent), vérifie le bouton haut-parleur |
