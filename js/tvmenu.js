@@ -22,19 +22,21 @@
 //    sa taille réelle suit celle de la télé à l'écran (setTaille) pour rester
 //    nette. Le fond animé (vagues de lumière, scintillements) est calculé par
 //    un shader.
+//  • Sur téléphone, la télé est petite : tvmenu_telephone.js redessine les mêmes écrans
+//    en plus gros (setFormat), et le contenu défile au doigt.
 //  • Toutes les données viennent de content.json.
 //  • Réglages (taille des vignettes, durée du lancement) : objet MENU ci-dessous.
 //
 //  Navigation :  ← → ↑ ↓  se déplacer   Entrée  ouvrir   Échap  revenir
+//  Au doigt :    toucher pour ouvrir, glisser pour faire défiler
 // =====================================================================
 import * as THREE from 'three';
-import { iconPath } from './icons.js';
 import { pageParagraphs, elementLink } from './content.js';
 import { maintenant } from './eclairage.js';
+import { font, creerToile, rr, drawIcon, wrap, clampLines, ellipsize, fitFont, fitWrap, decouper, iconeDuLien, libelleDuLien, initials } from './dessin.js';
+import { TELEPHONE } from './tvmenu_telephone.js';
 
 const W = 1920, H = 1080;
-const FONT = 'Inter, system-ui, -apple-system, Segoe UI, sans-serif';
-const font = (weight, size) => `${weight} ${size}px ${FONT}`;
 
 /** Réglages du menu (tailles en pixels de l'écran 1920 × 1080, durées en secondes). */
 export const MENU = {
@@ -44,6 +46,13 @@ export const MENU = {
 };
 const MARGE = 80;
 const ZONE = { x: MARGE, y: 306, w: W - 2 * MARGE, h: 676 };   // zone de contenu d'un écran de section
+/** Format de dessin normal (ordinateur, tablette). Le format « téléphone » est décrit dans tvmenu_telephone.js. */
+const ORDINATEUR = {
+  nom: 'ordinateur', W, H, ZONE,
+  barre: W - 46,          // barre de défilement d'une section
+  largeurTitre: 1500,     // place du titre pendant le lancement d'une section
+  etiquettes: { colonnes: 3, tailles: [1.14, 1.08, 1.02, 0.97, 0.93, 0.89, 0.85, 0.82] },
+};
 const AFFICHAGES = ['profil', 'cartes', 'etiquettes', 'frise', 'contact'];
 const TOUCHES = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape', 'Backspace', 'Home', 'End'];
 
@@ -55,7 +64,7 @@ const ease = t => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 export class TVMenu {
   /**
    * @param {object} content  données normalisées (content.js)
-   * @param {object} opts     { onAction(action), onAnnounce(texte), onSound(nom), onSection(section) }
+   * @param {object} opts     { onAction(action), onAnnounce(texte), onSound(nom), onSection(section), onSortie(), onNiveau() }
    */
   constructor(content, opts = {}) {
     this.profil = content.profil;
@@ -67,7 +76,13 @@ export class TVMenu {
     this.onAnnounce = opts.onAnnounce || (() => {});
     this.onSound = opts.onSound || (() => {});
     this.onSection = opts.onSection || (() => {});
+    this.onSortie = opts.onSortie || (() => {});   // flèche « Salon » du format téléphone
+    this.onNiveau = opts.onNiveau || (() => {});   // on a ouvert ou refermé un écran (voir profondeur)
     this.instant = !!opts.reducedMotion;
+    this.F = opts.telephone ? TELEPHONE : ORDINATEUR;   // format de dessin (setFormat)
+    this.tactile = !!opts.tactile;   // au doigt : pas d'élément « sélectionné », seulement celui qu'on touche
+    this.appui = null;               // zone sous le doigt
+    this.elan = 0;                   // vitesse de défilement gardée quand le doigt se lève (pixels du menu par seconde)
 
     this.canvas = creerToile(W, H);   // taille de départ ; setTaille() la règle ensuite sur l'écran réel
     this.g = this.canvas.getContext('2d');
@@ -120,6 +135,29 @@ export class TVMenu {
   /** Écran affiché quand une section est lancée : la section, ou le dossier ouvert à l'intérieur. */
   get ecran() { return this.pile.length ? this.pile[this.pile.length - 1].ecran : this.sections[this.ouverte]; }
 
+  /** Nombre d'écrans ouverts par-dessus l'accueil : section, dossiers, fiche. */
+  get profondeur() { return this.vue === 'section' ? 1 + this.pile.length + (this.detail ? 1 : 0) : 0; }
+
+  /** Format de dessin : celui du téléphone (tout en plus gros) ou celui de l'ordinateur. */
+  setFormat(telephone) {
+    const F = telephone ? TELEPHONE : ORDINATEUR;
+    if (F === this.F) return;
+    this.F = F;
+    this.finirAnimation();   // une animation commencée dans l'autre format s'arrête net
+    this.hover = this.appui = null; this.elan = 0; this.suivre = true;
+    this.draw();
+  }
+
+  finirAnimation() {
+    if (!this.trans) return;
+    const fin = this.trans.fin;
+    this.trans = null;
+    if (fin) fin();
+  }
+
+  /** Dessine un morceau de l'écran : dans sa version « téléphone » si ce format est actif et s'il en a une, sinon dans sa version normale. */
+  partie(nom, ...args) { return ((this.F.parties && this.F.parties[nom]) || this[nom]).apply(this, args); }
+
   /** Le fond de la télé et l'ambiance du salon prennent les couleurs de l'écran `s`. */
   setSectionColors(immediate, s = this.section) {
     if (!s) return;
@@ -155,7 +193,7 @@ export class TVMenu {
 
   /** Ombre portée. Les ombres d'un canvas ne suivent pas l'échelle du dessin : on la leur applique ici. */
   ombre(couleur, flou, decalageY) {
-    const g = this.g, k = this.canvas.height / H;
+    const g = this.g, k = this.canvas.height / this.F.H;
     g.shadowColor = couleur; g.shadowBlur = flou * k; g.shadowOffsetY = decalageY * k;
   }
 
@@ -176,6 +214,10 @@ export class TVMenu {
     }
     if (Math.abs(this.scrollTarget - this.scroll) > 0.5) { this.scroll += (this.scrollTarget - this.scroll) * kw; animating = true; }
     else this.scroll = this.scrollTarget;
+    if (this.elan) {   // le défilement continue un peu quand le doigt se lève
+      if (this.trans || Math.abs(this.elan) < 25 || !this.defilerDe(this.elan * dt)) this.elan = 0;
+      else { this.elan *= Math.exp(-dt * 3.4); animating = true; }
+    }
     if (Math.abs(this.defilCible - this.defil) > 0.5) { this.defil += (this.defilCible - this.defil) * kw; animating = true; }
     else this.defil = this.defilCible;
     if (this.fade < 0.995) { this.fade = this.instant ? 1 : this.fade + (1 - this.fade) * (1 - Math.exp(-dt * 9)); animating = true; }
@@ -201,7 +243,7 @@ export class TVMenu {
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, this.canvas.width, this.canvas.height);
     g.save();
-    g.scale(this.canvas.width / W, this.canvas.height / H);   // tout ce qui suit se dessine en 1920 × 1080
+    g.scale(this.canvas.width / this.F.W, this.canvas.height / this.F.H);   // tout ce qui suit se dessine en 1920 × 1080 (1120 × 630 au format téléphone)
     g.imageSmoothingQuality = 'high';                          // photos réduites proprement
     g.textBaseline = 'middle'; g.textAlign = 'left';
     this.base = 1; this.a();
@@ -209,11 +251,11 @@ export class TVMenu {
       g.fillStyle = '#fff'; g.font = font(700, 56);
       g.fillText('Ajoute une section dans content.json', MARGE, 520);
     } else if (this.trans) this.drawTransition();
-    else if (this.detail) this.drawDetail();
+    else if (this.detail) this.partie('drawDetail');
     else if (this.vue === 'section') this.drawSection();
-    else this.drawHome();
+    else this.partie('drawHome');
     this.base = 1; this.a();
-    this.drawHeader();
+    this.partie('drawHeader');
     g.restore();
     if (this.trans) this.regions = [];   // aucun clic pendant une animation
     this.texture.needsUpdate = true;
@@ -338,7 +380,7 @@ export class TVMenu {
   //  Lancement d'une section (la vignette remplit l'écran) et retour
   // ------------------------------------------------------------------
   drawTransition() {
-    const g = this.g, T = this.trans, p = clamp01(T.p);
+    const g = this.g, T = this.trans, p = clamp01(T.p), { W, H, largeurTitre } = this.F;
     if (T.type === 'ouvre') {
       const s = T.ecran, o = T.origine;
       // l'écran de départ s'efface
@@ -360,10 +402,10 @@ export class TVMenu {
       // … avec le nom de la section, comme l'écran-titre d'un jeu
       const aT = smooth(0.24, 0.46, p);
       g.globalAlpha = aS * aI * aT; g.textAlign = 'center';
-      g.fillStyle = '#fff'; g.font = font(800, fitFont(g, s.titre, 800, 84, 1500, 52));
+      g.fillStyle = '#fff'; g.font = font(800, fitFont(g, s.titre, 800, 84, largeurTitre, 52));
       g.fillText(s.titre, W / 2, H / 2 + 104 + (1 - aT) * 22);
       g.fillStyle = 'rgba(255,255,255,.88)'; g.font = font(400, 34);
-      g.fillText(ellipsize(g, s.sousTitre, 1500), W / 2, H / 2 + 176 + (1 - aT) * 22);
+      g.fillText(ellipsize(g, s.sousTitre, largeurTitre), W / 2, H / 2 + 176 + (1 - aT) * 22);
       g.textAlign = 'left';
       // puis l'écran de la section arrive
       const aC = smooth(0.64, 1, p);
@@ -378,7 +420,7 @@ export class TVMenu {
       const a1 = smooth(0.25, 1, p);
       if (a1 > 0.01) {
         g.save(); g.translate(0, (1 - a1) * -16); this.base = a1; this.a();
-        if (T.vers === 'section') this.drawSection(); else this.drawHome();
+        if (T.vers === 'section') this.drawSection(); else this.partie('drawHome');
         g.restore();
       }
     }
@@ -402,12 +444,12 @@ export class TVMenu {
   }
 
   drawSection() {
-    const g = this.g, s = this.ecran;
+    const g = this.g, s = this.ecran, { W, ZONE, barre } = this.F;
     if (!s) return;
     g.save();
     g.translate(0, (1 - this.fade) * 22);
     const base = this.base; this.base = base * this.fade; this.a();
-    this.drawSectionHeader(s);
+    this.partie('drawSectionHeader', s);
 
     // contenu (défile si tout ne tient pas à l'écran)
     this.cadres = []; this.pastilles = []; this.coupes = new Set();
@@ -416,7 +458,7 @@ export class TVMenu {
     g.translate(0, -this.defil);
     const type = this.affichage(s);
     let hauteur = 0;
-    if (s.elements.length || type === 'profil') hauteur = this['page_' + type](s);
+    if (s.elements.length || type === 'profil') hauteur = this.partie('page_' + type, s);
     else this.cols = 1;   // section vide : seuls l'en-tête et le bouton s'affichent
     g.restore();
     this.defilMax = Math.max(0, Math.ceil(hauteur - ZONE.h));
@@ -431,14 +473,14 @@ export class TVMenu {
       }
     }
     if (this.defilMax > 0) {   // barre de défilement
-      const bx = W - 46, th = ZONE.h * ZONE.h / (ZONE.h + this.defilMax);
+      const bx = barre, th = ZONE.h * ZONE.h / (ZONE.h + this.defilMax);
       this.a(1);
       g.fillStyle = 'rgba(255,255,255,.15)'; rr(g, bx, ZONE.y, 6, ZONE.h, 3); g.fill();
       g.fillStyle = '#fff'; rr(g, bx, ZONE.y + (ZONE.h - th) * clamp01(this.defil / this.defilMax), 6, th, 3); g.fill();
     }
     this.base = base;
     g.restore();
-    this.drawFooter((this.defilMax > 0 ? '↑ ↓ Défiler     ' : '') + '✕ Ouvrir     ○ ' + (this.pile.length ? 'Retour' : 'Accueil') + '     ← → ↑ ↓ Se déplacer');
+    this.partie('drawFooter', (this.defilMax > 0 ? '↑ ↓ Défiler     ' : '') + '✕ Ouvrir     ○ ' + (this.pile.length ? 'Retour' : 'Accueil') + '     ← → ↑ ↓ Se déplacer');
   }
 
   /** En-tête d'un écran (section ou dossier) : flèche de retour, pastille, titre, bouton de l'écran. */
@@ -483,12 +525,16 @@ export class TVMenu {
 
   /** Enregistre l'emplacement d'un élément (clic, survol, défilement). Coordonnées du contenu. */
   zoneItem(i, x, y, w, h) {
+    const { ZONE } = this.F;
     this.cadres[i] = { x, y, w, h };
     const y0 = Math.max(y - this.defil, ZONE.y - 10), y1 = Math.min(y + h - this.defil, ZONE.y + ZONE.h + 10);
     if (y1 > y0) this.regions.push({ kind: 'item', index: i, x, y: y0, w, h: y1 - y0 });
   }
 
-  aLeFocus(i) { return this.focus === 'elements' && this.item === i && !this.detail; }
+  aLeFocus(i) {
+    if (this.tactile) return this.appui === 'item:' + i;
+    return this.focus === 'elements' && this.item === i && !this.detail;
+  }
 
   /** Ce que fait Entrée sur un élément : 'dossier', 'fiche', 'lien', 'suite' (texte coupé) ou null. */
   actionDe(el, i) {
@@ -678,15 +724,15 @@ export class TVMenu {
   }
 
   // ---------- "etiquettes" : un titre et ses étiquettes (le détail est découpé aux « · ») ----------
-  // Les groupes forment une grille, trois par ligne et dans l'ordre du fichier : sur une même
+  // Les groupes forment une grille, trois par ligne (deux sur téléphone) et dans l'ordre du fichier : sur une même
   // ligne, ils partent de la même hauteur et font la même taille. La taille des étiquettes
   // s'adapte pour que tout tienne à l'écran ; au-delà, la section défile.
   page_etiquettes(s) {
-    const g = this.g, n = s.elements.length, accent = this.teinte(s);
-    const cols = Math.min(3, n), gapX = 30, w = (ZONE.w - gapX * (cols - 1)) / cols;
+    const g = this.g, n = s.elements.length, accent = this.teinte(s), { ZONE, etiquettes } = this.F;
+    const cols = Math.min(etiquettes.colonnes, n), gapX = 30, w = (ZONE.w - gapX * (cols - 1)) / cols;
     this.cols = cols;
     let L;
-    for (const k of [1.14, 1.08, 1.02, 0.97, 0.93, 0.89, 0.85, 0.82]) {   // la plus grande taille qui tient à l'écran
+    for (const k of etiquettes.tailles) {   // la plus grande taille qui tient à l'écran
       L = this.mesurerEtiquettes(s, w, cols, k);
       if (L.hauteur <= ZONE.h) break;
     }
@@ -695,7 +741,7 @@ export class TVMenu {
       const G = L.groupes[i], rangee = Math.floor(i / cols);
       const x = ZONE.x + (i % cols) * (w + gapX), y = ZONE.y + L.hauts[rangee], h = L.rangees[rangee];
       this.fondLigne(x, y, w, h, this.aLeFocus(i));
-      g.fillStyle = '#fff'; g.font = font(700, L.fT);
+      g.fillStyle = '#fff'; g.font = font(700, fitFont(g, el.texte, 700, L.fT, w - 56, 22));
       g.fillText(ellipsize(g, el.texte, w - 56), x + 28, y + Math.round(40 * k));
       g.fillStyle = accent; rr(g, x + 28, y + Math.round(66 * k), Math.round(54 * k), Math.max(3, Math.round(5 * k)), 3); g.fill();
       if (G.lignes) {   // pas de liste : un simple texte
@@ -942,6 +988,7 @@ export class TVMenu {
   //  Navigation clavier — retourne 'exit' pour quitter la télé
   // ------------------------------------------------------------------
   handleKey(key) {
+    if (this.tactile && TOUCHES.includes(key)) { this.tactile = false; this.dirty = true; }   // clavier branché : l'élément sélectionné se voit de nouveau
     if (!this.sections.length) return key === 'Escape' || key === 'Backspace' ? 'exit' : false;
     if (this.trans) return TOUCHES.includes(key);   // on attend la fin de l'animation
     if (this.detail) return this.keyDetail(key);
@@ -1010,7 +1057,7 @@ export class TVMenu {
   //  Souris / tactile (coordonnées UV de l'écran)
   // ------------------------------------------------------------------
   regionAt(uv) {
-    const x = uv.x * W, y = (1 - uv.y) * H;
+    const x = uv.x * this.F.W, y = (1 - uv.y) * this.F.H;
     for (let i = this.regions.length - 1; i >= 0; i--) {
       const r = this.regions[i];
       if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r;
@@ -1022,6 +1069,7 @@ export class TVMenu {
   hoverAt(uv) {
     const r = uv && !this.trans ? this.regionAt(uv) : null;
     const key = r ? r.kind + ':' + r.index : null;
+    if (uv && this.tactile) { this.tactile = false; this.dirty = true; }   // une souris prend le relais du doigt
     if (key !== this.hover) { this.hover = key; this.dirty = true; }
     if (!r) return false;
     if (r.kind === 'item') {   // dans une section, le focus suit la souris
@@ -1041,6 +1089,7 @@ export class TVMenu {
       case 'prev': this.moveSection(-1); break;
       case 'next': this.moveSection(1); break;
       case 'accueil': this.retour(); break;
+      case 'salon': this.onSortie(); break;
       case 'item': this.focus = 'elements'; this.item = r.index; this.dirty = true; this.activateItem(r.index, true); break;
       case 'bouton': this.focus = 'bouton'; this.dirty = true; this.activateButton(); break;
       case 'dlink': case 'dback': this.activateDetailButton(this.detail.buttons.find(b => b.kind === r.kind)); break;
@@ -1051,6 +1100,33 @@ export class TVMenu {
     if (this.trans) return;
     if (this.detail) { this.detail.scroll += dy; this.dirty = true; }
     else if (this.vue === 'section' && this.defilMax > 0) this.defilCible = Math.min(this.defilMax, Math.max(0, this.defilCible + dy));
+  }
+
+  // --- au doigt : main.js donne la zone touchée, puis le déplacement en pixels du menu ---
+  /** Le doigt se pose : le défilement en cours s'arrête, et ce qu'on touche s'éclaire. */
+  poserDoigt(uv) {
+    this.tactile = true; this.elan = 0;
+    const r = uv && !this.trans ? this.regionAt(uv) : null;
+    const ouvre = r && (r.kind !== 'item' || this.actionDe(this.ecran.elements[r.index], r.index));
+    this.appui = ouvre ? r.kind + ':' + r.index : null;
+    this.dirty = true;
+  }
+
+  /** Le doigt glisse (ou s'en va) : ce n'est plus un appui. */
+  lacherAppui() { if (this.appui) { this.appui = null; this.dirty = true; } }
+
+  /** Fait défiler l'écran affiché de `dy` pixels, tout de suite (le contenu suit le doigt). Retourne false si on est déjà au bout. */
+  defilerDe(dy) {
+    const d = this.detail;
+    if (d) {
+      const y = Math.min(d.maxScroll, Math.max(0, d.scroll + dy)), bouge = y !== d.scroll;
+      d.scroll = y; this.dirty = this.dirty || bouge;
+      return bouge;
+    }
+    if (this.vue !== 'section') return false;
+    const y = Math.min(this.defilMax, Math.max(0, this.defil + dy)), bouge = y !== this.defil;
+    this.defil = this.defilCible = y; this.dirty = this.dirty || bouge;
+    return bouge;
   }
 
   // ------------------------------------------------------------------
@@ -1075,6 +1151,7 @@ export class TVMenu {
   lancer(i = this.sel, origine = null) {
     const s = this.sections[i];
     if (!s || this.trans) return;
+    const { W, H } = this.F;
     const o = origine || this.cadresVignettes[i] || { x: W / 2 - 150, y: H / 2 - 150, w: 300, h: 300, r: 26, icone: 5 };
     this.sel = i; this.ouverte = i; this.vue = 'section'; this.pile = [];
     this.item = 0; this.focus = s.elements.length ? 'elements' : 'bouton';
@@ -1084,6 +1161,7 @@ export class TVMenu {
     this.setSectionColors();
     this.onSound('launch');
     this.dirty = true;
+    this.onNiveau();
   }
 
   /** Retour à l'accueil. */
@@ -1096,13 +1174,14 @@ export class TVMenu {
     this.onSound('back');
     this.dirty = true;
     this.onAnnounce(`Accueil. ${s.label} (${this.sel + 1} sur ${this.sections.length}). Flèches gauche et droite pour choisir, Entrée pour ouvrir.`);
+    this.onNiveau();
   }
 
   /** Ouvre un dossier (un projet…) : sa pastille grandit et remplit l'écran, comme une vignette de l'accueil. */
   ouvrirDossier(i) {
     const el = this.ecran.elements[i], D = el && el.dossier;
     if (!D || this.trans) return;
-    const p = this.pastilles[i] || this.cadres[i];
+    const p = this.pastilles[i] || this.cadres[i], { W, H } = this.F;
     const o = p ? { r: 24, icone: 2, ...p, y: p.y - this.defil } : { x: W / 2 - 150, y: H / 2 - 150, w: 300, h: 300, r: 26, icone: 5 };
     this.pile.push({ ecran: D, item: i, defil: this.defilCible });   // de quoi retrouver l'écran d'où l'on vient
     this.item = 0; this.focus = D.elements.length ? 'elements' : 'bouton';
@@ -1112,6 +1191,7 @@ export class TVMenu {
     this.setSectionColors(false, D);
     this.onSound('launch');
     this.dirty = true;
+    this.onNiveau();
   }
 
   /** Referme le dossier affiché et revient à l'écran d'où il vient, sur la carte qui l'a ouvert. */
@@ -1126,11 +1206,20 @@ export class TVMenu {
     this.onSound('back');
     this.dirty = true;
     this.onAnnounce(`Retour à ${s.label}. ${d.ecran.label}. Entrée pour ouvrir.`);
+    this.onNiveau();
   }
 
   /** Remonte d'un niveau : du dossier vers l'écran d'où il vient, sinon de la section vers l'accueil. */
   retour() {
     if (this.pile.length) this.fermerDossier(); else this.fermerSection();
+  }
+
+  /** Remonte jusqu'à ce qu'il ne reste que `n` écrans ouverts par-dessus l'accueil (bouton « retour » du téléphone). */
+  remonter(n) {
+    while (this.profondeur > n) {
+      this.finirAnimation();
+      if (this.detail) this.closeDetail(); else this.retour();
+    }
   }
 
   /** Ouvre directement une section (bouton « Me contacter », « Voir mes projets »…). */
@@ -1184,12 +1273,14 @@ export class TVMenu {
     this.onSound('open');
     const paras = pageParagraphs(el).join(' ');
     this.onAnnounce(`Fiche : ${(el.page && el.page.titre) || el.texte}. ${el.detail || ''} ${paras} Échap pour revenir.`);
+    this.onNiveau();
   }
 
   closeDetail() {
     this.detail = null; this.hover = null; this.fade = 0; this.dirty = true;
     this.onSound('back');
     this.onAnnounce((this.pile.length ? 'Retour à ' : 'Retour à la section ') + this.ecran.label);
+    this.onNiveau();
   }
 
   activateDetailButton(b) {
@@ -1277,93 +1368,4 @@ function createScreenMaterial(uiTexture) {
         #include <colorspace_fragment>
       }`,
   });
-}
-
-// ---------------------------------------------------------------------
-//  Utilitaires de dessin
-// ---------------------------------------------------------------------
-function creerToile(largeur, hauteur) { const c = document.createElement('canvas'); c.width = largeur; c.height = hauteur; return c; }
-function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2))); }
-
-function drawIcon(g, name, cx, cy, scale, lw, color) {
-  g.save();
-  g.translate(cx - 12 * scale, cy - 12 * scale); g.scale(scale, scale);
-  g.strokeStyle = color; g.lineWidth = lw; g.lineCap = 'round'; g.lineJoin = 'round';
-  g.stroke(new Path2D(iconPath(name)));
-  g.restore();
-}
-
-function wrap(g, text, maxW) {
-  const words = String(text || '').split(/\s+/).filter(Boolean), lines = [];
-  let line = '';
-  for (const w of words) {
-    const test = line ? line + ' ' + w : w;
-    if (line && g.measureText(test).width > maxW) { lines.push(line); line = w; }
-    else line = test;
-  }
-  if (line) lines.push(line);
-  return lines;
-}
-
-function clampLines(lines, max) {
-  if (lines.length <= max) return lines;
-  const out = lines.slice(0, Math.max(1, max));
-  out[out.length - 1] = out[out.length - 1].replace(/\s*\S*$/, '') + ' …';
-  return out;
-}
-
-function ellipsize(g, text, maxW) {
-  text = String(text || '');
-  if (g.measureText(text).width <= maxW) return text;
-  let lo = 0, hi = text.length;
-  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (g.measureText(text.slice(0, mid) + '…').width <= maxW) lo = mid; else hi = mid - 1; }
-  return text.slice(0, lo).trimEnd() + '…';
-}
-
-/** Plus grande taille de police (entre min et size) pour que le texte tienne sur une ligne. */
-function fitFont(g, text, weight, size, maxW, min = 48) {
-  let s = size;
-  g.font = font(weight, s);
-  while (s > min && g.measureText(text).width > maxW) { s -= 2; g.font = font(weight, s); }
-  return s;
-}
-
-/** Texte sur plusieurs lignes, dont la police est réduite jusqu'à ce qu'il tienne. */
-function fitWrap(g, text, weight, size, min, maxW, maxLines) {
-  for (let s = size; ; s -= 2) {
-    g.font = font(weight, s);
-    const lines = wrap(g, text, maxW);
-    if (s <= min || (lines.length <= maxLines && lines.every(l => g.measureText(l).width <= maxW))) {
-      return { size: s, lines: clampLines(lines, maxLines).map(l => ellipsize(g, l, maxW)) };
-    }
-  }
-}
-
-/** « Poste · Entreprise · 2024 – 2026 » → intitulé, suite et date (la date est le dernier morceau s'il contient un chiffre). */
-function decouper(texte) {
-  const parts = String(texte || '').split(/\s+·\s+/);
-  const date = parts.length > 1 && /\d/.test(parts[parts.length - 1]) ? parts.pop() : '';
-  return { titre: parts[0], suite: parts.slice(1).join(' · '), date };
-}
-
-function iconeDuLien(lien) {
-  const u = lien ? lien.url : '';
-  if (/^mailto:/i.test(u)) return 'mail';
-  if (/^tel:/i.test(u)) return 'phone';
-  if (/\.pdf($|[?#])/i.test(u)) return 'file';
-  return u ? 'link' : 'globe';
-}
-
-function libelleDuLien(lien) {
-  const u = lien ? lien.url : '';
-  if (/^mailto:/i.test(u)) return 'Écrire un email';
-  if (/^tel:/i.test(u)) return 'Appeler';
-  if (/\.pdf($|[?#])/i.test(u)) return 'Ouvrir le PDF';
-  if (/linkedin\.com/i.test(u)) return 'Voir le profil';
-  if (/github\.com/i.test(u)) return 'Voir sur GitHub';
-  return 'Ouvrir le lien';
-}
-
-function initials(name) {
-  return String(name || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
 }

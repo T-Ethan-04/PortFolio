@@ -978,7 +978,7 @@ export function creerCoupe({ tete, axes, yeux, room = null }) {
     const cible = renderer.getRenderTarget();
     const h = cible ? cible.height : renderer.getDrawingBufferSize(taille).y;
     U.uPixel.value = 2 / (camera.projectionMatrix.elements[5] * Math.max(1, h));
-    U.uLisse.value = cible && cible.samples > 0 ? 1 : 0;
+    U.uLisse.value = cible && cible.samples >= 4 ? 1 : 0;   // avec un lissage léger (qualité moyenne, téléphones), des bords fondus donneraient une trame de points : chaque mèche est alors dessinée pleine
     U.uSoleil.value = renderer.shadowMap.enabled ? 1 : C.refletSansOmbres;
   };
   cheveux.userData.reglages = U;
