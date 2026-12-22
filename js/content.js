@@ -6,11 +6,11 @@
 
 const DEFAULT_COLORS = [['#3d8bff', '#7c5cff'], ['#00a3a3', '#3d8bff'], ['#ff7a45', '#ff3d77'], ['#f5b400', '#ff7a45'], ['#2ad49a', '#00a3a3'], ['#7c5cff', '#c04dff']];
 
-/** Charge content.json et complète les champs manquants. */
-export async function loadContent(url = 'content.json') {
+/** Charge content.json et complète les champs manquants. `demande` : téléchargement déjà lancé (voir fichiers.js). */
+export async function loadContent(url = 'content.json', demande = null) {
   let res;
   try {
-    res = await fetch(url, { cache: 'no-cache' });
+    res = await (demande || fetch(url, { cache: 'no-cache' }));
   } catch (e) {
     throw new Error("Impossible de lire content.json. Si tu as ouvert le fichier directement depuis ton ordinateur (adresse en file://), lance un petit serveur local ou publie le site : voir le README.");
   }

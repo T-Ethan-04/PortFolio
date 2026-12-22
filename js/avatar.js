@@ -17,13 +17,12 @@
 // =====================================================================
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { creerManette, sdfManette, CONTACTS, MANETTE_FICHIER } from './manette.js';
 import { FORME } from './manette_forme.js';
 import { creerCoupe } from './cheveux.js';
+import { lire } from './fichiers.js';
 export { MANETTE_FICHIER };
 
 export const AVATAR_FICHIERS = ['assets/avatar.glb', 'assets/mannequin.glb'];
@@ -105,40 +104,61 @@ export const AVATAR_RENDU = {
 const CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/';
 const DEG = Math.PI / 180;
 
-/** Chargeur GLB configuré pour les fichiers compressés (Draco, KTX2, Meshopt). */
-export function createGLTFLoader(renderer, manager) {
-  const loader = new GLTFLoader(manager);
-  const draco = new DRACOLoader(manager).setDecoderPath(CDN + 'draco/gltf/');
-  const ktx2 = new KTX2Loader(manager).setTranscoderPath(CDN + 'basis/').detectSupport(renderer);
-  loader.setDRACOLoader(draco).setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
-  return loader;
+/**
+ * Lecteur de modèles 3D : renvoie une fonction qui lit un fichier GLB. Les décodeurs Draco et KTX2, assez lourds,
+ * ne sont téléchargés que si un fichier en a besoin.
+ */
+export function lecteurDeModeles(renderer) {
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).register(imagesDirectes);
+  return async url => {
+    const octets = await (await lire(url)).arrayBuffer(), entete = new DataView(octets);
+    const { extensionsUsed: besoins = [] } = JSON.parse(new TextDecoder().decode(new Uint8Array(octets, 20, entete.getUint32(12, true))));
+    if (besoins.includes('KHR_draco_mesh_compression') && !loader.dracoLoader) {
+      const { DRACOLoader } = await import('three/addons/loaders/DRACOLoader.js');
+      loader.setDRACOLoader(new DRACOLoader().setDecoderPath(CDN + 'draco/gltf/'));
+    }
+    if (besoins.includes('KHR_texture_basisu') && !loader.ktx2Loader) {
+      const { KTX2Loader } = await import('three/addons/loaders/KTX2Loader.js');
+      loader.setKTX2Loader(new KTX2Loader().setTranscoderPath(CDN + 'basis/').detectSupport(renderer));
+    }
+    return loader.parseAsync(octets, url.replace(/[^/]*$/, ''));
+  };
 }
 
-/** Vérifie qu'un fichier existe (sans le télécharger). */
-async function exists(url) {
-  try {
-    const r = await fetch(url, { method: 'HEAD', cache: 'no-cache' });
-    return r.ok && !(r.headers.get('content-type') || '').includes('text/html');
-  } catch { return false; }
+/**
+ * Lecture directe des images contenues dans un fichier GLB. GLTFLoader leur crée une adresse provisoire puis les « télécharge » :
+ * la page est bloquée quelques dizaines de millisecondes à chaque fois. (Les Safari d'avant 2023 gardent la méthode d'origine.)
+ */
+function imagesDirectes(parser) {
+  const dOrigine = parser.loadImageSource;
+  parser.loadImageSource = function (i, lecteur) {
+    const { bufferView, mimeType } = this.json.images[i];
+    if (!lecteur.isImageBitmapLoader || bufferView === undefined || this.sourceCache[i]) return dOrigine.call(this, i, lecteur);
+    return this.sourceCache[i] = this.getDependency('bufferView', bufferView).then(async octets => {
+      const t = new THREE.Texture(await createImageBitmap(new Blob([octets], { type: mimeType }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }));
+      t.needsUpdate = true;
+      return t;
+    });
+  };
+  return { name: 'images-directes' };
 }
 
-/** Charge le premier fichier d'avatar disponible. Renvoie { gltf, url } ou null. */
-export async function loadAvatarGLTF(loader, onProgress, urls = AVATAR_FICHIERS) {
+/** Lit le premier fichier d'avatar utilisable. Renvoie { gltf, url, lecture } ou null ; `lecture` : voir creerCoupe (cheveux.js). */
+export async function lireAvatar(lireModele, urls = AVATAR_FICHIERS) {
   for (const url of urls) {
-    if (!(await exists(url))) continue;
     try {
-      const gltf = await new Promise((res, rej) => loader.load(url, res, onProgress, rej));
-      return { gltf, url };
-    } catch (e) { console.warn(`[avatar] ${url} illisible :`, e && e.message ? e.message : e); }
+      const gltf = await lireModele(url), coupe = gltf.userData.coupe;
+      return { gltf, url, lecture: coupe ? { ...coupe, valeurs: (await gltf.parser.getDependency('accessor', coupe.accessor)).array } : null };
+    }
+    catch (e) { console.warn(`[avatar] ${url} illisible :`, e && e.message ? e.message : e); }
   }
-  onProgress && onProgress({ loaded: 1, total: 1 });
   return null;
 }
 
 /** Crée l'avatar articulé (ou l'avatar de secours) à partir du GLB chargé. */
 export function createAvatar(loaded, scene, M, room, coqueManette = null) {
   if (loaded) {
-    const av = new RiggedAvatar(loaded.gltf, scene, M, room, loaded.url, coqueManette);
+    const av = new RiggedAvatar(loaded, scene, M, room, coqueManette);
     if (av.ok) return av;
     console.warn('[avatar] Squelette non reconnu dans', loaded.url, '→ avatar de secours.');
   }
@@ -536,7 +556,7 @@ function soignerMeches(model, room) {
           #endif`);
     };
     m.customProgramCacheKey = () => 'meches-avatar';
-    o.onBeforeRender = renderer => { const cible = renderer.getRenderTarget(); lisse.value = R.fondu && cible && cible.samples > 0 ? 1 : 0; };
+    o.onBeforeRender = renderer => { const cible = renderer.getRenderTarget(); lisse.value = R.fondu && (cible ? cible.samples : renderer.lissageEcran) > 0 ? 1 : 0; };
     m.needsUpdate = true;
   }
   return surTete;
@@ -546,7 +566,7 @@ function soignerMeches(model, room) {
 //  Avatar GLB articulé
 // ---------------------------------------------------------------------
 export class RiggedAvatar {
-  constructor(gltf, scene, M, room, url = '', coqueManette = null) {
+  constructor({ gltf, url = '', lecture = null }, scene, M, room, coqueManette = null) {
     this.isFallback = false;
     this.nouvelleManette = !!coqueManette;
     this.isMannequin = /mannequin/i.test(url);
@@ -573,7 +593,7 @@ export class RiggedAvatar {
     this.plaques = this.isMannequin ? [] : soignerMeches(this.model, room);
 
     this.setupFrame(room);
-    if (!this.isMannequin) { this.adoucirVisage(); this.coiffer(room); }   // en pose de repos : la tête est droite
+    if (!this.isMannequin) { this.adoucirVisage(); this.coiffer(room, lecture); }   // en pose de repos : la tête est droite
     this.rest = this.bones.map(b => b.quaternion.clone());
     this.measureRest();
     this.applyPose();
@@ -640,15 +660,17 @@ export class RiggedAvatar {
   }
 
   /** Coupe de cheveux en volume (cheveux.js), à la place des plaques du fichier. À appeler en pose de repos. */
-  coiffer(room) {
+  coiffer(room, lecture) {
     let tete = null;
     this.model.traverse(o => { if (!tete && o.isSkinnedMesh && o.material && (o.material.name || '').toLowerCase().includes('head')) tete = o; });
     const trouve = nom => this.bones.find(b => cleanName(b.name) === nom);
     let cheveux = null;
-    try { cheveux = creerCoupe({ tete, axes: { F: this.F, U: this.U, L: this.L }, yeux: [trouve('leye'), trouve('reye')], room }); }
+    try { cheveux = creerCoupe({ tete, axes: { F: this.F, U: this.U, L: this.L }, yeux: [trouve('leye'), trouve('reye')], room, lecture }); }
     catch (e) { console.warn('[avatar] Coupe de cheveux en volume impossible, mèches du fichier gardées :', e); }
     if (!cheveux) return;
-    for (const o of this.plaques) o.visible = false;
+    for (const o of this.plaques) { o.removeFromParent(); o.geometry.dispose(); }
+    if (room && room.noAO) room.noAO = room.noAO.filter(o => !this.plaques.includes(o));
+    this.plaques = [];
     this.cheveux = cheveux;
     this.materials.push(cheveux.material);
   }

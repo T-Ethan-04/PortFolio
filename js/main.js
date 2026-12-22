@@ -1,10 +1,12 @@
 // =====================================================================
 //  main.js — Chef d'orchestre : chargement, caméra, intro, interactions,
-//  post-traitement, son, qualité adaptative et boucle de rendu.
+//  son et boucle de rendu. L'image elle-même (effets, finesse, qualité
+//  adaptative) est faite par rendu_ordinateur.js ou rendu_telephone.js.
 //
 //  Paramètres d'adresse utiles :
 //    ?qualite=haute|moyenne|basse   force une qualité
 //    ?auto=0                        désactive la baisse automatique
+//    ?rendu=ordinateur|telephone    force l'un des deux moteurs d'image
 //    ?intro=0                       saute l'intro
 //    ?pose                          fige l'animation de l'avatar
 //    ?heure=12 · ?heure=23 · ?heure=7h30   force l'heure de l'éclairage
@@ -13,19 +15,16 @@
 // =====================================================================
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { isMobile, surTelephone, contenu, moduleRendu, suivre } from './fichiers.js';   // les fichiers lourds se téléchargent déjà
 import { loadContent } from './content.js';
-import { buildRoom, loadOptionalAssets, LAYOUT } from './scene.js';
-import { createGLTFLoader, loadAvatarGLTF, createAvatar, MANETTE_FICHIER } from './avatar.js';
+import { buildRoom, chargerSalon, LAYOUT } from './scene.js';
+import { lecteurDeModeles, lireAvatar, createAvatar, MANETTE_FICHIER } from './avatar.js';
 import { TVMenu } from './tvmenu.js';
 import { UISound } from './sound.js';
-import { createCinematicPass, createSanitizePass, PasseScene } from './effects.js';
 import { creerEclairage } from './eclairage.js';
 import { Musique, brancherLecteur } from './musique.js';
 import { brancherThermostat } from './meteo.js';
+import { creerTelePage } from './tele_page.js';
 
 // ---------------------------------------------------------------------
 //  Réglages
@@ -36,16 +35,6 @@ const ROOM_POS_PORTRAIT = new THREE.Vector3(0.45, 1.95, 4.75);   // écran verti
 const roomPos = () => (enHauteur() ? ROOM_POS_PORTRAIT : ROOM_POS).clone();
 const CAMERA_Y_MAX = 2.7;   // la caméra reste sous le plafond (3 m) : pas de vue « par-dessus » le salon
 const INTRO = { pause: 0.9, duree: 3.2, regard: [1.5, 2.3] };   // secondes ; regard : l'avatar regarde le visiteur jusqu'au premier instant, a retrouvé son écran au second
-// pixelRatio : finesse de l'image du salon (pixels calculés pour un point de la fenêtre).
-// pixelRatioTV : finesse quand la télé est en plein écran, pour que le texte du menu soit net.
-// msaa : lissage des contours du salon (voir PasseScene dans effects.js).
-const QUALITE = {
-  haute:   { pixelRatio: 2,    pixelRatioTV: 2, ombres: true,  tailleOmbres: 2048, ao: true,  bloom: true,  msaa: 4, cinema: true,  atmosphere: true },
-  moyenne: { pixelRatio: 1.25, pixelRatioTV: 2, ombres: true,  tailleOmbres: 1024, ao: false, bloom: true,  msaa: 2, cinema: true,  atmosphere: true },
-  basse:   { pixelRatio: 1,    pixelRatioTV: 1, ombres: false, tailleOmbres: 512,  ao: false, bloom: false, msaa: 0, cinema: false, atmosphere: false },
-};
-const NIVEAUX = ['haute', 'moyenne', 'basse'];
-const FPS_MIN = 45;     // en dessous, la qualité baisse d'un cran
 const MENU_LARGEUR_MAX = 3840;   // largeur maximale de l'image du menu, en pixels (écrans géants : ses points sont doublés)
 // Télé en plein écran sur un écran tactile (tailles en points de la fenêtre).
 const TACTILE = {
@@ -58,7 +47,6 @@ const TACTILE = {
 
 const params = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
-const isMobile = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const enHauteur = () => innerWidth / innerHeight < 0.8;   // téléphone tenu droit
 /** La télé en plein écran s'affiche-t-elle tournée d'un quart de tour ? */
@@ -72,11 +60,16 @@ function menuEnGros() {
 // ---------------------------------------------------------------------
 //  Écran de chargement
 // ---------------------------------------------------------------------
-const progress = { base: 0, avatar: 0, items: 0 };
-const RING = 2 * Math.PI * 54;
-function showProgress(label) {
-  const p = Math.min(1, progress.base * 0.1 + progress.avatar * 0.45 + progress.items * 0.45);
-  $('ringFg').style.strokeDashoffset = (RING * (1 - p)).toFixed(1);
+const progress = { recu: 0, pret: 0 };   // part des fichiers reçue, part de l'installation faite (0 à 1)
+let progresAffiche = -Infinity;
+function showProgress(label, pret) {
+  if (pret) progress.pret = pret;
+  if (!label && performance.now() - progresAffiche < 100) return;   // les fichiers arrivent par petits morceaux : dix affichages par seconde suffisent
+  progresAffiche = performance.now();
+  const p = progress.recu * 0.8 + progress.pret * 0.2;
+  $('anneauDroite').style.transform = `rotate(${Math.min(180, 360 * p).toFixed(1)}deg)`;
+  $('anneauGauche').style.transform = `rotate(${Math.max(0, 360 * p - 180).toFixed(1)}deg)`;
+  $('anneauBout').style.transform = `rotate(${(360 * p).toFixed(1)}deg)`;
   $('loaderPct').textContent = Math.round(p * 100) + ' %';
   if (label) $('loaderText').textContent = label;
 }
@@ -103,8 +96,9 @@ main().catch(e => { console.error(e); showFatal('Erreur inattendue : ' + e.messa
 async function main() {
   if (window.__versSimple) return;   // téléphone : la version simple est en train de s'ouvrir (voir index.html)
   showProgress('Lecture du contenu');
+  suivre(part => { progress.recu = part; showProgress(); });
   let content;
-  try { content = await loadContent(); }
+  try { content = await loadContent('content.json', contenu); }
   catch (e) { showFatal(e.message); return; }
   const P = content.profil;
   document.title = `${P.nom} · Portfolio`;
@@ -115,7 +109,7 @@ async function main() {
   $('introName').textContent = P.nom;
   $('introRole').textContent = P.titre;
   $('introSeek').textContent = P.recherche;
-  progress.base = 0.4; showProgress('Construction du salon');
+  showProgress('Construction du salon', 0.1);
 
   // ---------- son ----------
   const sound = new UISound(content.reglages.son !== false);
@@ -142,10 +136,13 @@ async function main() {
   addEventListener('keydown', unlockAudio, { capture: true });
 
   // ---------- rendu ----------
+  const { creerRendu, LISSAGE_ECRAN } = await moduleRendu;   // avant de construire le salon : le moteur du téléphone adapte les matériaux
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    renderer = new THREE.WebGLRenderer({ antialias: LISSAGE_ECRAN, powerPreference: 'high-performance' });
   } catch (e) { location.replace('simple.html?raison=webgl'); return; }
+  { const gl = renderer.getContext(); renderer.lissageEcran = LISSAGE_ECRAN ? gl.getParameter(gl.SAMPLES) : 0; }   // lu par les cheveux de l'avatar
+  renderer.debug.checkShaderErrors = params.has('verifier');   // ?verifier : signale les erreurs dans les programmes graphiques (l'ouverture est plus lente)
   renderer.setSize(innerWidth, innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;    // ombres douces
@@ -158,7 +155,7 @@ async function main() {
   canvas.addEventListener('webglcontextlost', () => location.replace('simple.html?raison=webgl'));
 
   // ---------- menu télé + salon ----------
-  let room = null, avatar = null;
+  let room = null, avatar = null, mode = 'loading';   // 'loading' | 'intro' | 'room' | 'flying' | 'tv' | 'debug'
   const menu = new TVMenu(content, {
     onAction: a => runAction(a, P),
     onAnnounce: announce,
@@ -174,9 +171,10 @@ async function main() {
   const { scene } = room;
   const eclairage = creerEclairage(room, renderer);   // lumière selon l'heure du salon et la météo
   const thermostat = brancherThermostat(eclairage.climat, room, $);
-  document.fonts && document.fonts.ready.then(() => { menu.dirty = true; });
-  setInterval(() => { menu.dirty = true; }, 4000);    // horloge de la télé (l'heure du salon défile vite)
-  progress.base = 1; showProgress('Chargement de l\'avatar');
+  document.fonts && document.fonts.addEventListener('loadingdone', () => { menu.dirty = true; });   // la police arrive après : les textes sont redessinés
+  const telePage = surTelephone ? creerTelePage(menu, canvas) : null;   // au doigt, la télé en plein écran est affichée par la page
+  setInterval(() => { if (!telePage || mode === 'tv') menu.dirty = true; }, 4000);    // horloge de la télé (l'heure du salon défile vite)
+  showProgress('Arrivée des meubles', 0.3);
 
   // ---------- caméra ----------
   const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 50);
@@ -197,82 +195,31 @@ async function main() {
   }
   fitFov();
 
-  // ---------- post-traitement ----------
-  const composer = new EffectComposer(renderer);
-  const passeScene = new PasseScene(scene, camera);   // le salon, contours lissés
-  composer.addPass(passeScene);
-  const gtao = new GTAOPass(scene, camera, innerWidth / 2, innerHeight / 2);
-  const gtaoSetSize = gtao.setSize.bind(gtao);   // occlusion calculée en demi-résolution (plus rapide)
-  gtao.setSize = (w, h) => gtaoSetSize(Math.ceil(w / 2), Math.ceil(h / 2));
-  const gtaoHide = gtao.overrideVisibility.bind(gtao);   // le faisceau lumineux ne doit pas créer d'ombre
-  gtao.overrideVisibility = () => { gtaoHide(); room.noAO.forEach(o => { o.visible = false; }); };
-  gtao.updateGtaoMaterial({ radius: 0.32, distanceExponent: 1.2, thickness: 1.2, scale: 1, samples: 16, distanceFallOff: 1 });
-  gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 5, rings: 2, samples: 16 });
-  gtao.blendIntensity = 0.8;
-  composer.addPass(gtao);
-  composer.addPass(createSanitizePass());   // évite les blocs noirs sur Safari
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.28, 0.45, 1.05);
-  composer.addPass(bloom);
-  const cinema = createCinematicPass();
-  composer.addPass(cinema);
-  composer.addPass(new OutputPass());
+  // ---------- image (effets, finesse, qualité adaptative) ----------
+  const rendu = creerRendu({
+    renderer, scene, camera, room, mode: () => mode, cadrerTele: () => cadrerTV(),
+    trop: () => { $('slowToast').hidden = false; },   // même au plus léger, l'appareil peine : on propose la version simple
+    qualite: params.get('qualite'), auto: params.get('auto') !== '0',
+  });
 
-  // ---------- qualité ----------
-  let quality = QUALITE[params.get('qualite')] ? params.get('qualite') : (isMobile ? 'moyenne' : 'haute');
-  let mode = 'loading';
-  let netteteTV = true;   // image plus fine quand la télé est en plein écran (abandonnée si l'ordinateur peine)
-  /** Finesse de l'image : pixels calculés pour un point de la fenêtre, dans le salon ou télé en plein écran. */
-  function finesse(surTV) {
-    const q = QUALITE[quality];
-    return Math.min(devicePixelRatio || 1, surTV && netteteTV ? q.pixelRatioTV : q.pixelRatio);
-  }
-  function appliquerFinesse() {
-    const pr = finesse(mode === 'tv');
-    renderer.setPixelRatio(pr); composer.setPixelRatio(pr);
-    room.atmosphere.setPixelRatio(pr);
-  }
-  function applyQuality(name) {
-    quality = name;
-    const q = QUALITE[name];
-    appliquerFinesse();
-    if (renderer.shadowMap.enabled !== q.ombres) {
-      renderer.shadowMap.enabled = q.ombres;
-      scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); });
-    }
-    for (const l of room.shadowLights) {
-      if (l.shadow.mapSize.x !== q.tailleOmbres) {
-        l.shadow.mapSize.set(q.tailleOmbres, q.tailleOmbres);
-        if (l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; }
-      }
-    }
-    passeScene.setLissage(q.msaa);
-    bloom.enabled = q.bloom;
-    cinema.enabled = q.cinema;
-    gtao.enabled = q.ao && mode !== 'tv';
-    room.atmosphere.setEnabled(q.atmosphere);
-    composer.setSize(innerWidth, innerHeight);
-    if (mode === 'tv') cadrerTV();
-  }
-  applyQuality(quality);
-
-  // ---------- chargements (avatar + ressources optionnelles) ----------
-  const manager = new THREE.LoadingManager();
-  manager.onProgress = (url, loaded, total) => { progress.items = loaded / total; showProgress(); };
-  const loader = createGLTFLoader(renderer, manager);
-  const onAvatarProgress = e => {
-    progress.avatar = e.total ? e.loaded / e.total : Math.min(0.95, e.loaded / 12e6);
-    showProgress('Chargement de l\'avatar');
-  };
-  const [loadedAvatar, coqueManette] = await Promise.all([
-    loadAvatarGLTF(loader, onAvatarProgress),
-    new Promise(res => loader.load(MANETTE_FICHIER, res, undefined, () => res(null))),   // coque de la manette
-    loadOptionalAssets(room, renderer, manager, loader),
+  // ---------- installation : chaque élément est mis en place, et la carte graphique s'y prépare, dès qu'il est arrivé ----------
+  rendu.preparerObjets(scene);
+  const lireModele = lecteurDeModeles(renderer);
+  let poserAvatar;
+  const avatarPose = new Promise(ok => { poserAvatar = ok; });
+  const salon = chargerSalon(room, renderer, { lireModele, pret: objet => rendu.preparerObjets(objet), avatarPose });
+  const [personnage, coqueManette] = await Promise.all([
+    lireAvatar(lireModele),
+    lireModele(MANETTE_FICHIER).catch(() => null),   // coque de la manette
+    salon.canape,                                    // avant l'avatar : l'assise est détectée
   ]);
-  progress.avatar = progress.items = 1;
-  showProgress('Installation dans le canapé');
-  avatar = createAvatar(loadedAvatar, scene, room.M, room, coqueManette);   // après le canapé : l'assise est détectée
+  showProgress('Installation dans le canapé', 0.5);
+  avatar = createAvatar(personnage, scene, room.M, room, coqueManette);
   if (menu.section) avatar.setLightColor(menu.section.couleurs[0]);
   room.onEnvironment(env => avatar.setEnvironment(env));
+  rendu.preparerObjets(avatar.root, avatar.controller);
+  poserAvatar();
+  await salon.tout;
 
   // animations fournies dans le fichier GLB : proposées dans un menu
   if (avatar.clips.length) {
@@ -282,9 +229,8 @@ async function main() {
     sel.addEventListener('change', () => avatar.playClip(sel.value || null));
   }
 
-  showProgress('Préparation de la scène');
-  try { await renderer.compileAsync(scene, camera); } catch { /* compilation au premier rendu */ }
-  composer.render();
+  showProgress('Préparation de la scène', 0.8);
+  await rendu.preparer();
 
   // ---------- intro : de trois-quarts face → vue de dos ----------
   const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -332,7 +278,7 @@ async function main() {
     $('hint').classList.remove('off');
     body.classList.remove('intro', 'intro-title');
     lastInput = performance.now();
-    resetFps();
+    rendu.oublierMesures();
   }
   $('skip').addEventListener('click', endIntro);
 
@@ -356,7 +302,8 @@ async function main() {
    * l'écran de la télé tombe pile sur les pixels de la fenêtre. Le menu, dessiné exactement à cette
    * taille (`menu`), s'affiche alors point pour point : texte net.
    * Sur un téléphone tenu droit, la télé est tournée d'un quart de tour (`roulis`) : sa largeur suit
-   * la hauteur du téléphone, et la marge est plus petite.
+   * la hauteur du téléphone, et la marge est plus petite. Au doigt, le menu est affiché par la page
+   * (tele_page.js), à cette même place et avec tous les pixels de l'écran.
    */
   function tvView() {
     const tourne = teleTournee(), marge = isMobile ? TACTILE.marge : 1.1;
@@ -365,7 +312,7 @@ async function main() {
     const tgt = room.screen.getWorldPosition(new THREE.Vector3());   // centre réel de l'écran
     let d = Math.max(h * marge / t, w * marge / (t * aspect)), menuTV = null;
     const [large, haut] = tourne ? [innerHeight, innerWidth] : [innerWidth, innerHeight];
-    const pr = finesse(true), lb = Math.floor(large * pr), hb = Math.floor(haut * pr);   // pixels calculés, télé en plein écran
+    const pr = rendu.finesseTele(), lb = Math.floor(large * pr), hb = Math.floor(haut * pr);   // pixels calculés, télé en plein écran
     if (lb >= 64 && hb >= 64) {
       const lx0 = w * lb / (t * aspect * d);                     // largeur de l'écran de la télé, en pixels, à ce recul
       const forme = (h * hb * aspect) / (w * lb);                // sa hauteur ÷ sa largeur, en pixels
@@ -383,12 +330,13 @@ async function main() {
         menuTV = { w: mieux.lx / div, h: mieux.n / div, grosPoints: div > 1 && mieux.lx % div === 0 && mieux.n % div === 0 };
       }
     }
-    return { pos: new THREE.Vector3(tgt.x, tgt.y, tgt.z + d), tgt, menu: menuTV, roulis: tourne ? Math.PI / 2 : 0, haut: haut * h / (t * d) };
+    return { pos: new THREE.Vector3(tgt.x, tgt.y, tgt.z + d), tgt, menu: menuTV, finesse: pr, roulis: tourne ? Math.PI / 2 : 0, haut: haut * h / (t * d) };
   }
   /** Règle l'image du menu sur la taille réelle de l'écran de la télé, et recale la caméra (ou le vol en cours). */
   function cadrerTV() {
     const v = tvView();
-    if (v.menu) menu.setTaille(v.menu.w, v.menu.h, v.menu.grosPoints); else menu.setTaille();
+    if (telePage) telePage.replacer(v);
+    else if (v.menu) menu.setTaille(v.menu.w, v.menu.h, v.menu.grosPoints); else menu.setTaille();
     teleHaut = v.haut;
     if (mode === 'tv') {
       camera.position.copy(v.pos);
@@ -398,7 +346,7 @@ async function main() {
     return v;
   }
   function fly(pos, tgt, done, versRoulis = 0) {
-    tween = { p0: camera.position.clone(), t0: controls.target.clone(), r0: roulis, p1: pos, t1: tgt, r1: versRoulis, start: performance.now(), dur: 1500, done };
+    tween = { brut: menu.uniforms.uBrut.value, p0: camera.position.clone(), t0: controls.target.clone(), r0: roulis, p1: pos, t1: tgt, r1: versRoulis, start: performance.now(), dur: 1500, done };
   }
   function enterTV() {
     if (mode !== 'room') return;
@@ -406,10 +354,11 @@ async function main() {
     menu.setHover(false);
     sound.play('enter');
     musique.setAttenuation(true); document.body.classList.add('tv-mode');
+    menu.dirty = true;      // l'heure affichée est à jour
     const v = cadrerTV();   // le menu prend sa taille définitive dès le départ du vol
     fly(v.pos, v.tgt, () => {
-      mode = 'tv'; gtao.enabled = false; bloom.strength = 0.14;   // texte plus net sur l'écran
-      appliquerFinesse(); resetFps();                              // image plus fine tant que la télé est en plein écran
+      mode = 'tv'; rendu.arriverTele();   // texte plus net sur l'écran
+      if (telePage) telePage.montrer(tvView());
       back.classList.add('on');
       hintText.textContent = isMobile ? 'Touche une vignette ou un élément' : 'Flèches pour naviguer · Entrée pour ouvrir · Échap pour revenir';
       menu.select(menu.sel);
@@ -423,15 +372,16 @@ async function main() {
   }
   function leaveTV() {
     if (mode !== 'tv' && !(tween && tween.versTV)) return;   // on peut aussi faire demi-tour pendant le vol
-    mode = 'flying'; back.classList.remove('on'); bloom.strength = 0.28;
-    appliquerFinesse(); resetFps();   // retour à la finesse du salon
+    mode = 'flying'; back.classList.remove('on');
+    rendu.quitterTele();   // retour à la finesse du salon
     menu.hoverAt(null);
+    if (telePage) telePage.cacher();
     sound.play('leave');
     musique.setAttenuation(false); document.body.classList.remove('tv-mode');
     invitation.classList.remove('on');
     suivreNiveau();
     fly(roomPos(), ROOM_TGT.clone(), () => {
-      mode = 'room'; controls.enabled = true; gtao.enabled = QUALITE[quality].ao;
+      mode = 'room'; controls.enabled = true; rendu.retourSalon();
       menu.setTaille();   // vu du canapé, le menu reprend sa taille de base
       look.x = look.y = look.tx = look.ty = 0;
       hintText.textContent = roomHint;
@@ -582,8 +532,7 @@ async function main() {
   let etaitEnHauteur = enHauteur();
   addEventListener('resize', () => {
     fitFov();
-    appliquerFinesse();   // la finesse de l'écran change avec le zoom du navigateur ou d'un écran à l'autre
-    renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+    rendu.redimensionner();   // la finesse de l'écran change aussi avec le zoom du navigateur ou d'un écran à l'autre
     menu.setFormat(menuEnGros()); body.classList.toggle('tel', menuEnGros());
     if (mode === 'tv' || (tween && tween.versTV)) cadrerTV();
     if (isMobile && enHauteur() !== etaitEnHauteur) {   // le téléphone vient de tourner : le salon se recadre
@@ -593,43 +542,21 @@ async function main() {
     }
   });
 
-  // ---------- surveillance des FPS ----------
-  const autoQuality = params.get('auto') !== '0';
-  let fpsAcc = 0, fpsFrames = 0, lowCount = 0, fpsWait = 2;
-  function resetFps() { fpsAcc = 0; fpsFrames = 0; lowCount = 0; fpsWait = 2; }
-  function monitorFps(dt) {
-    if (!autoQuality || mode === 'intro' || mode === 'loading' || document.hidden) return;
-    if (fpsWait > 0) { fpsWait -= dt; return; }
-    fpsAcc += dt; fpsFrames++;
-    if (fpsAcc < 2) return;
-    const fps = fpsFrames / fpsAcc;
-    fpsAcc = 0; fpsFrames = 0;
-    if (fps >= FPS_MIN) { lowCount = 0; return; }
-    if (++lowCount < 2) return;
-    if (mode === 'tv' && netteteTV && finesse(true) > finesse(false)) {
-      // avant de baisser toute la qualité : renoncer à l'image plus fine de la télé
-      netteteTV = false; appliquerFinesse(); cadrerTV();
-      console.info(`[qualité] ${fps.toFixed(0)} FPS → télé moins fine`);
-      resetFps();
-      return;
-    }
-    const i = NIVEAUX.indexOf(quality);
-    if (i < NIVEAUX.length - 1) {
-      applyQuality(NIVEAUX[i + 1]);
-      console.info(`[qualité] ${fps.toFixed(0)} FPS → qualité ${quality}`);
-      resetFps();
-    } else if (fps < 24) {
-      $('slowToast').hidden = false;
-      lowCount = -1e9;   // une seule fois
-    }
-  }
-
   // ---------- boucle ----------
   const clock = new THREE.Clock();
   const UP = new THREE.Vector3(0, 1, 0), tmp = new THREE.Vector3();
   let derive = 0;   // temps écoulé depuis que la caméra bouge toute seule
-  function loop() {
+  let appel = 0, image = 0, rapides = 0;   // téléphone : heure du dernier appel, de la dernière image, et indice d'un écran rapide
+  /** Écran de téléphone à 120 images par seconde : on en dessine une sur deux, pour qu'il ne chauffe pas. */
+  function uneDeTrop(t) {
+    rapides = Math.min(40, Math.max(0, rapides + (t - appel < 10.5 ? 1 : -1))); appel = t;
+    if (rapides > 20 && t - image < 12) return true;
+    image = t;
+    return false;
+  }
+  function loop(heure) {
     requestAnimationFrame(loop);
+    if (surTelephone && uneDeTrop(heure)) return;
     const raw = clock.getDelta(), dt = Math.min(raw, 0.1), t = clock.elapsedTime;
     avatar.update(dt, t);
     menu.update(dt);
@@ -642,6 +569,7 @@ async function main() {
       const k = ease(Math.min((performance.now() - tween.start) / tween.dur, 1));
       camera.position.lerpVectors(tween.p0, tween.p1, k); controls.target.lerpVectors(tween.t0, tween.t1, k);
       if (tween.r0 !== tween.r1) incliner(THREE.MathUtils.lerp(tween.r0, tween.r1, k));   // téléphone tenu droit : la télé tourne en arrivant
+      if (telePage) menu.uniforms.uBrut.value = THREE.MathUtils.lerp(tween.brut, tween.versTV ? 1 : 0, k);   // l'interface prend peu à peu l'aspect qu'elle a dans la page
       camera.lookAt(controls.target);
       if (k >= 1) { const d = tween.done; tween = null; d && d(); }
     } else if (mode === 'room') {
@@ -665,25 +593,24 @@ async function main() {
       if (camera.position.y > CAMERA_Y_MAX) { camera.position.y = CAMERA_Y_MAX; camera.lookAt(controls.target); }
     }
     const onTV = mode === 'tv' || (mode === 'flying' && tween && tween.t1.z < -3);
-    cinema.tick(dt, camera.aspect, onTV);
-    composer.render(dt);
-    if (raw < 3) monitorFps(raw);   // vrai temps écoulé (ignore un retour d'onglet)
+    if (telePage) telePage.update(dt);
+    rendu.dessiner(dt, raw, onTV, telePage && telePage.devant);
   }
 
   hideLoader();
   window.__portfolio = {
-    scene, camera, avatar, menu, renderer, room, sound, applyQuality, eclairage, musique,
+    scene, camera, avatar, menu, renderer, room, sound, eclairage, musique, rendu, telePage,
     /** Change l'heure du salon (ex. 19.5 ou "7h30"). */
     heure: h => eclairage.heure(h),
     /** Change la météo : 'soleil', 'nuageux', 'pluie', 'neige' ou 'auto'. */
     meteo: t => eclairage.meteo(t),
     climat: eclairage.climat, thermostat,
-    get mode() { return mode; }, get quality() { return quality; }, enterTV, leaveTV, endIntro,
+    get mode() { return mode; }, get quality() { return rendu.qualite; }, applyQuality: rendu.regler, enterTV, leaveTV, endIntro,
     /** Débogage : place la caméra librement (console du navigateur). */
     vue(pos, tgt) { mode = 'debug'; intro = null; camera.position.set(...pos); controls.target.set(...tgt); camera.lookAt(controls.target); },
   };
   startIntro();
-  loop();
+  requestAnimationFrame(loop);
 }
 
 // ---------------------------------------------------------------------
