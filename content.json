@@ -3,7 +3,7 @@
     "C'est le SEUL fichier à modifier pour changer le contenu du portfolio (version 3D et version simple).",
     "Modifie uniquement les textes entre guillemets. Tout ce qui est entre [crochets] est à compléter.",
     "Ajouter une section : copie un bloc complet de 'sections' (de { à }), colle-le, change son 'id'. Retirer : supprime le bloc (ou ajoute \"masquer\": true).",
-    "Chaque élément : { \"texte\": obligatoire, \"detail\": texte affiché sous le titre, \"lien\": adresse ouverte au clic (site, PDF, vidéo…), \"texteLien\": texte écrit sur la carte à la place de « Ouvrir le lien », \"page\": fiche qui s'ouvre en grand (voir Projets) }.",
+    "Chaque élément : { \"texte\": obligatoire, \"detail\": texte affiché sous le titre, \"lien\": adresse ouverte au clic (site, PDF, vidéo…), \"texteLien\": texte écrit sur la carte à la place du texte automatique (« Ouvrir le PDF », « Voir le profil », « Ouvrir le lien »…), \"page\": fiche qui s'ouvre en grand (voir Projets) }.",
     "Sur la télé, chaque section s'ouvre sur son propre écran. \"affichage\" choisit sa mise en page : \"profil\" (carte d'identité + points clés), \"cartes\" (grandes cartes, utilisé par défaut), \"etiquettes\" (le détail est découpé en étiquettes à chaque « · »), \"frise\" (frise chronologique : la date est la fin du texte, après le dernier « · »), \"contact\" (grandes touches : email, lien, PDF).",
     "Sous-page : \"page\": { \"titre\", \"texte\" (liste de paragraphes), \"image\": \"assets/images/fichier.jpg\", \"lien\": { \"texte\", \"url\" } }. Tout est facultatif.",
     "Projet qui a son propre écran : un élément qui contient lui-même des \"elements\" se lance comme une section et s'ouvre sur son écran (voir « Hackathon Brauman & K » dans Projets). Il accepte aussi \"sousTitre\", \"icone\", \"couleurs\" et \"bouton\".",
@@ -28,7 +28,7 @@
       "github": ""
     },
     "cv": "assets/cv.pdf",
-    "photo": "",
+    "photo": "assets/images/photo.jpg",
     "permis": "Permis B",
     "langues": ["Français · langue maternelle", "Anglais · B2", "Espagnol · B1"],
     "centresInteret": ["Tennis", "Cuisine", "Backgammon", "Cinéma", "Voyages", "Jeux vidéo"]

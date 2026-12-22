@@ -10,7 +10,7 @@ Une **version simple** (`simple.html`), lisible partout et bien référencée, e
 /js/main.js          caméra, intro, clavier/souris, passage du salon à la télé
 /js/fichiers.js      la liste des fichiers du salon et leur téléchargement (version complète, ou allégée pour les téléphones)
 /js/preparation.js   prépare la carte graphique pendant que les fichiers arrivent (ouverture plus rapide)
-/js/rendu_ordinateur.js  l'image du salon sur ordinateur : effets, trois niveaux de qualité
+/js/rendu_ordinateur.js  l'image du salon sur ordinateur : effets, très haute définition, trois niveaux de qualité
 /js/rendu_telephone.js   l'image du salon sur téléphone et tablette : finesse choisie selon l'appareil
 /js/halos.js         le halo des lumières vives sur téléphone
 /js/cinema.js        réglages de l'image communs aux deux (vignettage, grain, halo)
@@ -76,7 +76,7 @@ Tu peux aussi coller ton fichier sur [jsonlint.com](https://jsonlint.com) pour l
 - `texte` : le titre de l'élément (obligatoire)
 - `detail` : le texte affiché sous le titre (facultatif)
 - `lien` : une adresse ouverte au clic (`"https://…"`, `"mailto:…"`, ou un fichier du dossier `assets/` : PDF, vidéo…)
-- `texteLien` : le texte écrit en bas de la carte à la place de « Ouvrir le lien » (facultatif, par exemple `"Regarder la vidéo"`)
+- `texteLien` : le texte écrit en bas de la carte à la place du texte automatique : « Ouvrir le PDF », « Voir le profil », « Ouvrir le lien »… (facultatif, par exemple `"Regarder la vidéo"`)
 
 ### Le menu de la télé : un accueil, puis un écran par section
 Le menu fonctionne comme celui d'une console :
@@ -95,10 +95,11 @@ Chaque section choisit la mise en page de son écran avec `"affichage"` :
 | `"frise"`      | frise chronologique : la date est la fin du `texte`, après le dernier « · » (ex. `"Vendeur · adidas · Étés 2020 – 2024"`) | Expériences, Formation |
 | `"contact"`    | grandes touches avec une icône choisie d'après le `lien` (email, lien, PDF) | Contact |
 
-- Si un texte est trop long pour sa carte, il est coupé et « Lire la suite » ouvre le texte complet.
+- Sur un même écran, toutes les cartes ont la même taille de texte : la plus grande pour laquelle rien n'est coupé. Si un texte est vraiment trop long, il est coupé et « Lire la suite » ouvre le texte complet.
 - S'il y a trop d'éléments pour l'écran, la section défile (flèches ou molette).
 - Une section peut rester vide (`"elements": []`) : son écran n'affiche alors que son titre et son bouton.
-- Tailles des vignettes et durée de l'animation de lancement : objet **`MENU`**, en haut de `js/tvmenu.js`.
+- Tailles des vignettes, durée de l'animation de lancement et profondeur du fond animé : objet **`MENU`**, en haut de `js/tvmenu.js`.
+- Les touches utiles sont écrites en bas à droite de la télé, sur ordinateur.
 
 ### Ajouter une fiche (texte long, image, lien)
 ```json
@@ -134,7 +135,7 @@ Dans l'onglet Projets, un élément peut contenir ses propres `"elements"` : il 
 ```
 - `"elements"` : les cartes de l'écran du projet. Elles s'écrivent comme celles d'une section (fiche, lien, image…).
 - `"id"`, `"sousTitre"`, `"icone"`, `"couleurs"`, `"affichage"` et `"bouton"` sont facultatifs : sans eux, le projet reprend l'icône et les couleurs de sa section.
-- Pour ajouter un projet, ajoute un bloc de ce type dans les `"elements"` de la section Projets : le premier de la liste s'affiche en premier.
+- Pour ajouter un projet, ajoute un bloc de ce type dans les `"elements"` de la section Projets : le premier de la liste s'affiche en premier. Seul, un projet occupe toute la largeur ; à partir de deux, ils se rangent deux par ligne, et l'écran défile au-delà de quatre.
 
 ### Ajouter ou retirer une section
 - **Ajouter** : copie un bloc complet de section (de `{` à `}`), colle-le à l'endroit voulu, change son `"id"` (sans espace ni accent), son `"label"` (nom de la vignette) et son contenu.
@@ -151,8 +152,8 @@ Dans l'onglet Projets, un élément peut contenir ses propres `"elements"` : il 
 
 ### Icônes, couleurs, photo, son
 - `"icone"` : `user`, `route`, `school`, `briefcase`, `folder`, `star`, `file`, `mail`, `code`, `chart`, `trophy`, `heart`, `globe`, `link`, `book`, `gamepad`, `phone`, `bulb`.
-- `"couleurs"` : deux couleurs pour le dégradé, par ex. `["#3d8bff", "#7c5cff"]` (choisis-les sur [coolors.co](https://coolors.co)). Le fond animé de la télé, le rétroéclairage du mur et la lumière de la manette prennent la couleur de la section affichée.
-- `"photo"` (dans `profil`) : chemin d'une photo carrée, ex. `"assets/images/photo.jpg"`. Elle remplace tes initiales en haut du menu télé et de la version simple. Laisse `""` pour garder les initiales.
+- `"couleurs"` : deux couleurs pour le dégradé, par ex. `["#3d8bff", "#7c5cff"]` (choisis-les sur [coolors.co](https://coolors.co)). Le fond animé de la télé, le rétroéclairage du mur et la lumière de la manette prennent la couleur de la section affichée. Une couleur claire (jaune, orange, vert…) convient aussi : en plein écran, le fond l'assombrit pour que les textes blancs restent faciles à lire (réglage `clarte` de l'objet `MENU`).
+- `"photo"` (dans `profil`) : chemin d'une photo carrée, ex. `"assets/images/photo.jpg"`. Elle remplace tes initiales en haut de la télé et dans l'onglet Profil, et s'affiche à côté de ton nom dans la version simple. Laisse `""` tant que tu n'en as pas.
 - `"son"` (dans `reglages`) : `true` = sons d'interface activés par défaut. Le visiteur peut toujours les couper (bouton haut-parleur ou touche **M**).
 - `"liens"` : laisse `"github": ""` vide pour masquer le bouton GitHub. `"afficherTelephone": true` affiche ton numéro dans la version simple.
 
@@ -245,6 +246,8 @@ Le salon : grande **baie vitrée** sur une forêt de sapins dans la brume, mur d
 niche avec ampli), **bandeau LED** au plafond, la **console** debout sur le meuble, la **lampe arc** en laiton,
 un grand tapis, une table basse noire, un pouf et un fauteuil.
 À gauche de la télé, un **tableau** dans un cadre en noyer, éclairé par une liseuse en laiton qui suit l'heure.
+Un clic dessus (ou un toucher) approche la caméra pour le voir de près ; un autre clic, `Échap` ou « Retour au salon » ramène au canapé.
+Réglages : `PENCHER`, en haut de `js/main.js` (effet de profondeur quand la souris bouge) et `NETTETE_DE_PRES`, en haut de `js/scene.js`.
 
 | Fichier | Contenu |
 |---------|---------|
@@ -298,9 +301,10 @@ Le salon vit sa propre journée : elle démarre à l'heure réelle du visiteur, 
 
 **Le thermostat** est accroché sur le mur de la télé, entre la baie et le tableau. Son écran affiche la température,
 la météo et l'heure du salon. Un clic dessus (ou sur le bouton thermomètre en haut à droite) ouvre un petit panneau :
-- **Auto** (météo au hasard) ou une météo au choix ;
-- **pause** pour arrêter le temps, et un **curseur** pour choisir l'heure du salon ;
-- la température la plus basse et la plus haute du jour.
+- en haut, la température, la météo, et la température la plus basse et la plus haute du jour ;
+- **Météo** : Auto (au hasard) ou une météo au choix ;
+- **Moment de la journée** : Matin, Midi, Soir ou Nuit. Le salon s'y rend et y reste ; avec **Auto**, les journées défilent de nouveau ;
+- sous ces boutons, l'heure du salon sur une ligne aux couleurs du ciel : le soleil (ou la lune) se fait glisser pour choisir une heure précise.
 
 Pour tester, ajoute à l'adresse :
 - `?meteo=soleil`, `?meteo=nuageux`, `?meteo=pluie` ou `?meteo=neige` : météo forcée ;
@@ -310,7 +314,7 @@ Pour tester, ajoute à l'adresse :
 Dans la console (F12) : `__portfolio.heure(19.5)`, `__portfolio.meteo('neige')` (ou `'auto'`).
 
 **Les réglages** :
-- durée d'une journée, chances de chaque météo, températures, quantité de pluie et de neige : objet **`METEO`**, en haut de `js/meteo.js` ;
+- durée d'une journée, chances de chaque météo, températures, quantité de pluie et de neige : objet **`METEO`**, en haut de `js/meteo.js` (l'heure de Matin, Midi, Soir et Nuit : `MOMENTS`, juste après) ;
 - horaires, couleurs, intensités, course du soleil : objet **`ECLAIRAGE`**, en haut de `js/eclairage.js` ;
 - position du thermostat : `THERMOSTAT`, en haut de `js/scene.js`.
 
@@ -320,6 +324,7 @@ Dans la console (F12) : `__portfolio.heure(19.5)`, `__portfolio.meteo('neige')` 
 
 Deux enceintes sur pied encadrent le meuble TV. Un clic sur l'une d'elles, ou sur le bouton ♪ en haut à droite, lance la musique.
 Rien ne démarre tout seul. Un petit lecteur apparaît en bas à droite (titre, précédent / suivant, pause, volume).
+Un second clic referme le lecteur et coupe la musique ; la croix du lecteur et la touche `Échap` font pareil.
 La musique baisse quand on navigue dans la télé, et le bouton son la coupe.
 
 - **Par défaut**, l'enceinte joue 4 ambiances composées en direct par le navigateur (aucun fichier, aucun droit à payer) :
@@ -345,14 +350,15 @@ La musique baisse quand on navigue dans la télé, et le bouton son la coupe.
 
 ## 8. Qualité, performance et accessibilité
 
-- **3 niveaux de qualité sur ordinateur** (`haute`, `moyenne`, `basse`) : ombres, occlusion ambiante, halo lumineux, rendu cinéma, poussière dans la lumière et résolution. Si les images par seconde chutent, la qualité baisse toute seule, puis la version simple est proposée. Pour les téléphones, voir plus bas.
+- **3 niveaux de qualité sur ordinateur** (`haute`, `moyenne`, `basse`) : ombres, occlusion ambiante, halo lumineux, rendu cinéma, poussière dans la lumière et résolution. Si l'image saccade, la qualité baisse toute seule d'un cran, et elle remonte dès que l'ordinateur suit de nouveau. Au plus bas, la version simple est proposée. Pour les téléphones, voir plus bas.
 - **Image fine** : en qualité `haute`, le salon est calculé à la pleine finesse de l'écran (réglage `pixelRatio` dans `js/rendu_ordinateur.js`, 2 pixels par point au maximum) et ses contours sont lissés (`msaa`). Seul le dessin du salon est lissé, pas chaque effet (`PasseScene` dans `js/effects.js`) : la carte graphique travaille moins qu'avant pour une image plus nette.
-- **Menu net** : quand la télé est en plein écran, l'image est calculée plus finement et le menu est dessiné à la taille exacte qu'il occupe à l'écran (réglages `pixelRatioTV` dans `js/rendu_ordinateur.js`). Si l'ordinateur peine, c'est ce réglage qui est abandonné en premier, avant toute baisse de qualité.
+- **Très haute définition** : sur un écran ordinaire (un pixel par point), le salon et la télé sont dessinés jusqu'à deux fois plus fins que l'écran, puis réduits : les contours, les textes et les photos sont nets même de loin. Le site chronomètre quelques images pendant le chargement et choisit la finesse que la carte graphique peut tenir (réglages `TRES_FIN` dans `js/rendu_ordinateur.js`). Un écran très fin (Retina) garde sa propre finesse. Sur un écran à 120 ou 144 images par seconde, le site en dessine une sur deux si besoin, toujours au même rythme.
+- **Menu net** : quand la télé est en plein écran, l'image est calculée plus finement et le menu est dessiné à la taille exacte qu'il occupe à l'écran (réglages `pixelRatioTV` dans `js/rendu_ordinateur.js`). Si l'ordinateur peine, la très haute définition est abandonnée en premier, puis ce réglage, avant toute baisse de qualité.
 - **Ouverture rapide** : tous les fichiers sont demandés dès la première seconde (`js/fichiers.js`), et la carte graphique prépare chaque objet dès qu'il arrive, sans attendre les autres (`js/preparation.js`).
-- Paramètres utiles dans l'adresse : `?3d` (ouvre le salon sur téléphone, sans passer par la version simple), `?qualite=basse`, `?auto=0` (pas de baisse automatique), `?intro=0` (sans intro), `?pose` (animation figée), `?heure=12` (heure du salon), `?meteo=pluie` (météo). Pour vérifier après une modification du code : `?verifier` (signale les erreurs graphiques dans la console), `?rendu=telephone` ou `?rendu=ordinateur` (force l'un des deux moteurs d'image), `?fichiers=complets` (le téléphone prend les fichiers de l'ordinateur).
+- Paramètres utiles dans l'adresse : `?3d` (ouvre le salon sur téléphone, sans passer par la version simple), `?qualite=basse`, `?finesse=2` (force la très haute définition, de 1 à 2), `?auto=0` (aucun réglage automatique), `?intro=0` (sans intro), `?pose` (animation figée), `?heure=12` (heure du salon), `?meteo=pluie` (météo). Pour vérifier après une modification du code : `?verifier` (signale les erreurs graphiques dans la console), `?rendu=telephone` ou `?rendu=ordinateur` (force l'un des deux moteurs d'image), `?fichiers=complets` (le téléphone prend les fichiers de l'ordinateur).
 - Pluie et neige sont animées par la carte graphique ; en qualité basse, il y a deux fois moins de gouttes et de flocons.
 - **Sans WebGL** (vieux appareil) : redirection automatique vers `simple.html`.
-- **Clavier** : `Entrée` ouvre la télé · sur l'accueil, `← →` choisissent une vignette et `Entrée` la lance · dans une section, `← → ↑ ↓` se déplacent, `Entrée` ouvre un élément (fiche ou lien) et `↑` depuis la première ligne atteint le bouton de la section · `Échap` revient en arrière (fiche → section → accueil → salon) · `M` coupe ou remet le son. L'intro se passe avec `Échap` ou le bouton *Passer*.
+- **Clavier** : `Entrée` ouvre la télé · sur l'accueil, `← →` choisissent une vignette et `Entrée` la lance · dans une section, `← → ↑ ↓` se déplacent, `Entrée` ouvre un élément (fiche ou lien) et `↑` depuis la première ligne atteint le bouton de la section · `Échap` revient en arrière (fiche → section → accueil → salon) · `M` coupe ou remet le son. `Échap` ramène aussi du tableau au salon, et ferme les panneaux du thermostat et de la musique. L'intro se passe avec `Échap` ou le bouton *Passer*.
 - Le contenu de la télé est lu par les lecteurs d'écran, le lien **Version simple** est toujours visible, et les animations sont réduites si le visiteur l'a demandé dans son système.
 - Poids : environ 8 Mo pour le salon sur ordinateur, 3,4 Mo sur téléphone, 0,3 Mo pour la version simple.
 
@@ -384,7 +390,7 @@ L'image montrée lors d'un partage est `assets/images/apercu.jpg` (1200 × 630),
 | L'avatar flotte ou s'enfonce dans le canapé | ajuste `POSE.placement.assise` |
 | Un fichier ajouté ou remplacé dans `assets/` n'apparaît pas (ou seulement sur ordinateur) | mets à jour sa ligne dans `js/fichiers.js` (voir la partie 6) |
 | Mes changements n'apparaissent pas en ligne | attends 1 à 2 minutes puis recharge avec Ctrl + F5 |
-| Le site est lent sur un vieil ordinateur | il baisse sa qualité seul ; sinon ajoute `?qualite=basse` ou utilise `simple.html` |
+| Le site est lent sur un vieil ordinateur | il règle sa qualité seul ; sinon ajoute `?qualite=basse` ou utilise `simple.html` |
 | Pas de son | clique une fois dans la page (les navigateurs l'exigent), vérifie le bouton haut-parleur |
 
 ---
