@@ -36,6 +36,7 @@
   .dispo { display: inline-flex; align-items: center; gap: 10px; margin: 0; padding: 7px 14px; border-radius: 999px; background: rgba(7,10,20,.6); border: 1px solid rgba(60,220,150,.45); font-size: 15px; font-weight: 500; }
   .dispo::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: #3cdc96; box-shadow: 0 0 10px #3cdc96; }
   .loc { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
+  .salon { display: none; }   /* photo du salon à toucher pour y entrer : téléphone seulement (voir plus bas) */
   .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
   .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: 999px; border: 1px solid rgba(255,255,255,.28); background: rgba(7,10,20,.5); color: var(--text); text-decoration: none; font-weight: 600; font-size: 15px; transition: background .15s, transform .15s; }
   .btn:hover { background: rgba(255,255,255,.14); transform: translateY(-1px); }
@@ -111,15 +112,37 @@
 
   @media (max-width: 700px) {
     .wrap, nav.sections ul { padding-left: 18px; padding-right: 18px; }
-    .hero { min-height: 520px; background-position: 62% 40%; }
-    .hero::before { background: linear-gradient(180deg, rgba(7,10,20,.25) 0%, rgba(7,10,20,.78) 45%, var(--bg) 100%); }
-    .titre { font-size: 17px; }
+    /* le salon en photo, avec un bouton pour y entrer ; puis le nom et les boutons */
+    .hero { display: block; min-height: 0; background: none; }
+    .hero::before { display: none; }
+    .hero .wrap { padding-top: 14px; padding-bottom: 24px; display: flex; flex-direction: column; }
+    .hero .accroche { order: 1; } .hero .loc { order: 2; }   /* les boutons d'abord : ils se voient sans faire défiler */
+    .salon { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 9px; aspect-ratio: 4 / 3; max-height: 50vh; width: 100%; padding: 0 18px 8px; text-align: center; text-decoration: none; background: #0b0f1c url(assets/images/salon-telephone.jpg) center 35% / cover no-repeat; }
+    .salon::before { content: ""; position: absolute; inset: 0 0 -1px; background: linear-gradient(180deg, rgba(7,10,20,0) 48%, rgba(7,10,20,.72) 80%, var(--bg) 99%); }
+    .salon > * { position: relative; }
+    .salon .btn { padding: 13px 24px; font-size: 16px; box-shadow: 0 6px 24px rgba(0,0,0,.45); }
+    .salon small { font-size: 13px; line-height: 1.35; color: #dbe3fb; text-wrap: balance; }
+    .salon:not([href]) > * { display: none; }   /* appareil sans 3D : la photo reste, sans bouton */
+    .actions .jouer { display: none; }
+    h1 { margin-bottom: 8px; }
+    .titre { font-size: 17px; line-height: 1.45; margin-bottom: 12px; }
+    .accroche { font-size: 16px; margin: 18px 0 0; }
+    .loc { font-size: 13px; }
+    .dispo { border-radius: 18px; font-size: 14px; line-height: 1.4; padding: 9px 14px; align-self: flex-start; text-wrap: balance; }
+    .actions { margin-top: 14px; gap: 8px; }
+    .actions .btn { flex: 1 1 auto; justify-content: center; padding: 12px 10px; }
+    .actions .btn svg { display: none; }
     h2 { font-size: 25px; } h3 { font-size: 23px; }
     .affiche img { aspect-ratio: 16 / 9; }
     .corps { padding: 0 16px 16px; margin-top: -30px; }
     main section { padding-top: 40px; }
   }
+  @media (min-width: 701px) and (max-height: 480px) {   /* téléphone couché */
+    .hero { min-height: 0; }
+    .hero .wrap { padding-top: 40px; padding-bottom: 24px; }
+  }
   @media print {
+    .salon { display: none !important; }
     body { background: #fff; color: #000; } .hero { min-height: 0; background: none; } .hero::before, nav.sections, .actions, .sec-btn, footer a, .credits, .affiche { display: none; }
     .hero .wrap { padding-top: 0; } .titre, .accroche, .item-d, .sous, .loc { color: #333; }
     ul.items > li, .corps ul.items > li { background: #fff; border-color: #ccc; } .corps { margin-top: 0; padding-top: 16px; } .corps > .item-d { color: #000; }
@@ -131,6 +154,10 @@
 <a class="skip" href="#contenu">Aller au contenu</a>
 
 <header class="hero" id="entete">
+  <a class="salon" id="salon" href="index.html?3d">
+    <span class="btn jouer">Entrer dans le salon 3D</span>
+    <small>Mon portfolio s'affiche sur la télé · environ&nbsp;8&nbsp;Mo</small>
+  </a>
   <div class="wrap">
     <h1 id="nom">Ethan Tosic</h1>
     <p class="titre" id="titre">Étudiant en Bachelor AI Applied to Business · Eugenia School</p>
@@ -189,6 +216,7 @@ try {
     window.__3d = true;
   }
 } catch {}
+if (!window.__3d) $('salon').removeAttribute('href');
 
 try {
   const { profil: P, sections: ordre } = await loadContent();
@@ -200,7 +228,8 @@ try {
   $('nom').textContent = P.nom;
   $('titre').textContent = P.titre;
   $('accroche').textContent = P.accroche;
-  $('recherche').textContent = P.recherche; $('recherche').parentElement.hidden = !P.recherche;
+  $('recherche').textContent = (P.recherche || '').replace(/ · /g, '\u00a0· ');   // le point ne passe jamais seul à la ligne
+  $('recherche').parentElement.hidden = !P.recherche;
   $('loc').textContent = [P.localisation, P.permis, P.telephone].filter(Boolean).join(' · ');
   $('copy').textContent = `© ${new Date().getFullYear()} ${P.nom}`;
 
@@ -210,7 +239,8 @@ try {
   if (P.liens.linkedin) actions.append(el('a', { class: 'btn', ...linkAttrs(P.liens.linkedin) }, svg('link'), 'LinkedIn'));
   if (P.liens.github) actions.append(el('a', { class: 'btn', ...linkAttrs(P.liens.github) }, svg('code'), 'GitHub'));
 
-  if (window.__3d) actions.append(el('a', { class: 'btn jouer', href: 'index.html' }, 'Version 3D'));
+  // « ?3d » : sur un téléphone, index.html sans rien ramène à cette version simple
+  if (window.__3d) actions.append(el('a', { class: 'btn jouer', href: matchMedia('(pointer: coarse)').matches ? 'index.html?3d' : 'index.html' }, 'Version 3D'));
 
   const nav = $('nav'), main = $('contenu');
   const tuile = s => el('span', { class: 'tuile', style: `background:linear-gradient(135deg,${s.couleurs[0]},${s.couleurs[1]})` }, svg(s.icone, '#fff'));

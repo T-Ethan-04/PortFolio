@@ -4,7 +4,7 @@ Un salon en 3D : ton avatar joue à la console et le portfolio s'affiche sur la 
 Une **version simple** (`simple.html`), lisible partout et bien référencée, est générée à partir du même contenu.
 
 ```
-/index.html          la scène 3D
+/index.html          la scène 3D (un téléphone est d'abord envoyé vers la version simple, voir la partie 8)
 /simple.html         la version simple et accessible (celle à envoyer aux recruteurs pressés)
 /content.json        ← TOUT le texte du portfolio (le seul fichier à modifier au quotidien)
 /js/main.js          chargement, caméra, intro, clavier/souris, qualité
@@ -12,6 +12,8 @@ Une **version simple** (`simple.html`), lisible partout et bien référencée, e
 /js/avatar.js        l'avatar, sa pose assise (objet POSE), son visage (objet VISAGE) et la manette
 /js/cheveux.js       la coupe de cheveux de l'avatar (objet COUPE)
 /js/tvmenu.js        le menu de la télé : accueil en vignettes, écran de chaque section (réglages dans l'objet MENU)
+/js/tvmenu_telephone.js  le même menu, redessiné en plus gros pour les téléphones
+/js/dessin.js        les outils de dessin partagés par ces deux menus (textes, icônes)
 /js/sound.js         les sons d'interface (synthétisés, aucun fichier audio)
 /js/effects.js       le rendu « cinéma » (vignettage, grain)
 /js/eclairage.js     la lumière selon l'heure et la météo (réglages dans l'objet ECLAIRAGE)
@@ -246,7 +248,8 @@ un grand tapis, une table basse noire, un pouf et un fauteuil.
 | `assets/textures/tapis/` | laine du tapis |
 | `assets/textures/mur/`, `bois/`, `tissu/` | reliefs fins du plâtre, du bois et du tissu (`normale.jpg`) |
 | `assets/hdri/salon.exr` | éclairage d'ambiance et reflets réalistes |
-| `assets/images/apercu.jpg` | image du salon (version simple et partage du lien) |
+| `assets/images/apercu.jpg` | photo du salon, 1200 × 630 (version simple sur ordinateur, et image affichée quand on partage le lien) |
+| `assets/images/salon-telephone.jpg` | photo du salon, en haut de la version simple sur téléphone. Ces deux photos sont à refaire si le salon, l'avatar ou l'accueil de la télé change |
 
 Les couleurs des modèles se changent dans `"teintes"` (dans `OPTIONAL_ASSETS`, en haut de `js/scene.js`).
 La forêt vue par la baie est dessinée en code et change avec l'heure (voir la partie 7).
@@ -334,12 +337,19 @@ La musique baisse quand on navigue dans la télé, et le bouton son la coupe.
 - **3 niveaux de qualité** (`haute`, `moyenne`, `basse`) : ombres, occlusion ambiante, halo lumineux, rendu cinéma, poussière dans la lumière et résolution. Les téléphones démarrent en `moyenne` ; si les images par seconde chutent, la qualité baisse toute seule, puis la version simple est proposée.
 - **Image fine** : en qualité `haute`, le salon est calculé à la pleine finesse de l'écran (réglage `pixelRatio` dans `js/main.js`, 2 pixels par point au maximum) et ses contours sont lissés (`msaa`). Seul le dessin du salon est lissé, pas chaque effet (`PasseScene` dans `js/effects.js`) : la carte graphique travaille moins qu'avant pour une image plus nette.
 - **Menu net** : quand la télé est en plein écran, l'image est calculée plus finement et le menu est dessiné à la taille exacte qu'il occupe à l'écran (réglages `pixelRatioTV` dans `js/main.js`). Si l'ordinateur peine, c'est ce réglage qui est abandonné en premier, avant toute baisse de qualité.
-- Paramètres utiles dans l'adresse : `?qualite=basse`, `?auto=0` (pas de baisse automatique), `?intro=0` (sans intro), `?pose` (animation figée), `?heure=12` (heure du salon), `?meteo=pluie` (météo).
+- Paramètres utiles dans l'adresse : `?3d` (ouvre le salon sur téléphone, sans passer par la version simple), `?qualite=basse`, `?auto=0` (pas de baisse automatique), `?intro=0` (sans intro), `?pose` (animation figée), `?heure=12` (heure du salon), `?meteo=pluie` (météo).
 - Pluie et neige sont animées par la carte graphique ; en qualité basse, il y a deux fois moins de gouttes et de flocons.
 - **Sans WebGL** (vieux appareil) : redirection automatique vers `simple.html`.
 - **Clavier** : `Entrée` ouvre la télé · sur l'accueil, `← →` choisissent une vignette et `Entrée` la lance · dans une section, `← → ↑ ↓` se déplacent, `Entrée` ouvre un élément (fiche ou lien) et `↑` depuis la première ligne atteint le bouton de la section · `Échap` revient en arrière (fiche → section → accueil → salon) · `M` coupe ou remet le son. L'intro se passe avec `Échap` ou le bouton *Passer*.
 - Le contenu de la télé est lu par les lecteurs d'écran, le lien **Version simple** est toujours visible, et les animations sont réduites si le visiteur l'a demandé dans son système.
-- Poids : environ 6 Mo hors avatar (décor 3D compris).
+- Poids : environ 8 Mo pour le salon complet, 0,3 Mo pour la version simple.
+
+### Sur téléphone
+- **On arrive sur la version simple**, bien plus légère. En haut, la photo du salon et le bouton « Entrer dans le salon 3D » ouvrent la scène 3D (`index.html?3d`). Les tablettes et les ordinateurs arrivent directement dans le salon.
+- **Le menu de la télé passe en gros** (`js/tvmenu_telephone.js`) : mêmes sections, mêmes textes, mais des lettres deux fois plus grandes et rien de coupé ; le contenu défile au doigt.
+- **Téléphone tenu droit** : la télé s'affiche tournée, comme une vidéo, et un message invite à tourner le téléphone.
+- **Le bouton ou le geste « retour »** remonte d'un écran (fiche → section → accueil → salon) au lieu de quitter le site.
+- Réglages : objet **`TACTILE`**, en haut de `js/main.js` (taille à partir de laquelle le menu passe en gros, marge autour de la télé, élan du défilement).
 
 ---
 
