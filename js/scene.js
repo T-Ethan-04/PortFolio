@@ -3,24 +3,24 @@
 //  enduit, panneau à tasseaux et étagères, meuble TV suspendu, console,
 //  télé, lampe arc, bandeau LED, rétroéclairage et ambiance.
 //
-//  Tout est dessiné en code ; les fichiers présents dans /assets (HDRI,
-//  textures PBR, modèles GLB) l'enrichissent automatiquement.
+//  Tout est dessiné en code ; les fichiers de /assets (HDRI, textures PBR,
+//  modèles GLB) l'enrichissent quand ils sont listés dans fichiers.js.
 //  La lumière selon l'heure est pilotée par eclairage.js.
 // =====================================================================
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { creerVue } from './eclairage.js';
+import { existe, lire } from './fichiers.js';
 
 // ---------------------------------------------------------------------
-//  RESSOURCES OPTIONNELLES — chargées si le fichier existe.
+//  RESSOURCES OPTIONNELLES — utilisées si le fichier est dans la liste de
+//  fichiers.js. Leur téléchargement commence avant la construction du salon.
 // ---------------------------------------------------------------------
 export const OPTIONAL_ASSETS = {
   // Image HDR d'ambiance (.hdr ou .exr) : reflets et lumière d'ambiance réalistes
-  hdri: ['assets/hdri/salon.hdr', 'assets/hdri/salon.exr'],
+  hdri: 'assets/hdri/salon.exr',
   hdriIntensite: 0.32,
   hdriRotation: 140,                 // degrés : oriente les reflets
 
@@ -80,10 +80,24 @@ export function buildRoom(renderer, screenMaterial) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#0b0c10');
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.28;
+  // L'éclairage d'ambiance arrive avec les fichiers (chargerSalon). En attendant, il est noir, mais déjà de la bonne taille
+  // (salon.exr fait 512 × 256) : la carte graphique peut préparer tous ses programmes, qui en dépendent.
+  pmrem._setSize(128);                          // (fonctions internes de three.js r170 ; 128 : pour une image de 512 × 256)
+  const ambiance = pmrem._allocateTargets();
+  renderer.setRenderTarget(ambiance);           // les programmes qui feront ce calcul se fabriquent pendant le téléchargement
+  pmrem.compileEquirectangularShader();
+  const ambiancePrete = renderer.compileAsync(new THREE.Group().add(...[pmrem._equirectMaterial, pmrem._blurMaterial].map(m => new THREE.Mesh(undefined, m))), new THREE.Camera());
+  renderer.setRenderTarget(null);
+  scene.environment = ambiance.texture;
 
-  // ---------- textures procédurales (canvas), remplacées par /assets si présents ----------
+  // ---------- images des matières : photos de /assets, ou dessins (canvas) quand il n'y en a pas ----------
+  const photos = preparerPhotos(maxAniso);
+  /** L'image d'une matière. La photo est encore vide : elle arrive dans chargerSalon ; si elle manque, `dessiner` la remplace. */
+  const image = (matiere, sorte, dessiner) => {
+    const t = photos[matiere] && photos[matiere][sorte];
+    if (t) t.userData.secours = dessiner;
+    return t || dessiner();
+  };
   function canvasTex(w, h, draw, rx = 1, ry = 1, srgb = true) {
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     draw(c.getContext('2d'), w, h);
@@ -103,7 +117,7 @@ export function buildRoom(renderer, screenMaterial) {
       g.stroke();
     }
   }
-  const floorTex = canvasTex(1024, 1024, (g, w, h) => {
+  const floorTex = () => canvasTex(1024, 1024, (g, w, h) => {
     const rows = 6, ph = h / rows;
     for (let r = 0; r < rows; r++) {
       let x = -rnd(0, 300);
@@ -116,25 +130,27 @@ export function buildRoom(renderer, screenMaterial) {
       g.fillStyle = 'rgba(20,10,4,.45)'; g.fillRect(0, r * ph, w, 2);
     }
   }, 3, 3);
-  const floorRough = canvasTex(512, 512, (g, w, h) => {
+  const floorRough = () => canvasTex(512, 512, (g, w, h) => {
     g.fillStyle = '#7a7a7a'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 6000; i++) { const v = rnd(100, 160) | 0; g.fillStyle = `rgba(${v},${v},${v},.25)`; g.fillRect(Math.random() * w, Math.random() * h, rnd(2, 30), 1); }
   }, 3, 3, false);
-  const slatTex = canvasTex(256, 1024, (g, w, h) => grain(g, 0, 0, w, h, '#6b4529', 120, 'v'), 1, 1);
-  const oakTex = canvasTex(1024, 256, (g, w, h) => grain(g, 0, 0, w, h, '#c9a57a', 160), 1, 1);
-  const fabricTex = canvasTex(512, 512, (g, w, h) => {
+  const slatTex = () => canvasTex(256, 1024, (g, w, h) => grain(g, 0, 0, w, h, '#6b4529', 120, 'v'), 1, 1);
+  const oakTex = () => canvasTex(1024, 256, (g, w, h) => grain(g, 0, 0, w, h, '#c9a57a', 160), 1, 1);
+  const fabricTex = () => canvasTex(512, 512, (g, w, h) => {
     g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 26000; i++) { const v = rnd(200, 255) | 0; g.fillStyle = `rgba(${v},${v},${v - 6},.5)`; g.fillRect(Math.random() * w, Math.random() * h, rnd(1, 3), rnd(1, 3)); }
   }, 3, 3);
-  const plasterTex = canvasTex(512, 512, (g, w, h) => {
+  let toileTissu = null;
+  const tissu = () => (toileTissu = toileTissu || fabricTex());   // la même pour le canapé, le pouf et le jean
+  const plasterTex = () => canvasTex(512, 512, (g, w, h) => {
     g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 9000; i++) { const v = rnd(225, 255) | 0; g.fillStyle = `rgba(${v},${v},${v},.35)`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, rnd(1, 6), 0, 7); g.fill(); }
   }, 3, 1.125);
-  const rugTex = canvasTex(512, 512, (g, w, h) => {
+  const rugTex = () => canvasTex(512, 512, (g, w, h) => {
     g.fillStyle = '#8b857c'; g.fillRect(0, 0, w, h);
     for (let i = 0; i < 40000; i++) { const v = rnd(110, 175) | 0; g.fillStyle = `rgba(${v},${v - 5},${v - 12},.4)`; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); }
   }, 3, 2);
-  const art2Tex = canvasTex(640, 448, (g, w, h) => {
+  const art2Tex = () => canvasTex(640, 448, (g, w, h) => {
     g.fillStyle = '#e9e2d6'; g.fillRect(0, 0, w, h);
     g.fillStyle = '#2f4a5c'; g.beginPath(); g.arc(w * .3, h * .55, 120, 0, 7); g.fill();
     g.fillStyle = '#d9b26a'; g.fillRect(w * .48, h * .2, 190, 230);
@@ -143,12 +159,12 @@ export function buildRoom(renderer, screenMaterial) {
 
   // ---------- matériaux ----------
   const M = {
-    floor: new THREE.MeshStandardMaterial({ map: floorTex, roughnessMap: floorRough, roughness: 1, metalness: 0 }),
-    wall: new THREE.MeshStandardMaterial({ color: '#e7e1d8', map: plasterTex, roughness: 0.95 }),          // murs clairs
-    plaster: new THREE.MeshStandardMaterial({ color: '#aaa196', map: plasterTex, roughness: 0.9 }),        // enduit
+    floor: new THREE.MeshStandardMaterial({ map: image('floor', 'map', floorTex), roughnessMap: image('floor', 'roughnessMap', floorRough), roughness: 1, metalness: 0 }),
+    wall: new THREE.MeshStandardMaterial({ color: '#e7e1d8', map: image('wall', 'map', plasterTex), roughness: 0.95 }),          // murs clairs
+    plaster: new THREE.MeshStandardMaterial({ color: '#aaa196', map: image('plaster', 'map', plasterTex), roughness: 0.9 }),        // enduit
     ceil: new THREE.MeshStandardMaterial({ color: '#e2ddd5', roughness: 1 }),
-    oak: new THREE.MeshStandardMaterial({ map: oakTex, roughness: 0.5 }),
-    slat: new THREE.MeshStandardMaterial({ map: slatTex, roughness: 0.62 }),
+    oak: new THREE.MeshStandardMaterial({ map: image('oak', 'map', oakTex), roughness: 0.5 }),
+    slat: new THREE.MeshStandardMaterial({ map: image('slat', 'map', slatTex), roughness: 0.62 }),
     slatBack: new THREE.MeshStandardMaterial({ color: '#0d0d0e', roughness: 0.85 }),
     anthracite: new THREE.MeshPhysicalMaterial({ color: '#46474a', roughness: 0.62, clearcoat: 0.15, clearcoatRoughness: 0.6 }),
     niche: new THREE.MeshStandardMaterial({ color: '#1c1c1e', roughness: 0.8 }),
@@ -158,11 +174,11 @@ export function buildRoom(renderer, screenMaterial) {
     white: new THREE.MeshPhysicalMaterial({ color: '#f3f3f5', roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.2 }),
     ceramic: new THREE.MeshPhysicalMaterial({ color: '#efebe4', roughness: 0.42, clearcoat: 0.35, clearcoatRoughness: 0.3 }),
     blackCeramic: new THREE.MeshPhysicalMaterial({ color: '#141415', roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.25 }),
-    sofa: new THREE.MeshPhysicalMaterial({ color: '#3a3b3f', map: fabricTex, roughness: 0.95, sheen: 1, sheenRoughness: 0.8, sheenColor: new THREE.Color('#8c8e95') }),
+    sofa: new THREE.MeshPhysicalMaterial({ color: '#3a3b3f', map: image('sofa', 'map', tissu), roughness: 0.95, sheen: 1, sheenRoughness: 0.8, sheenColor: new THREE.Color('#8c8e95') }),
     speakerBody: new THREE.MeshPhysicalMaterial({ color: '#46474a', roughness: 0.5, clearcoat: 0.25, clearcoatRoughness: 0.4 }),
     membrane: new THREE.MeshStandardMaterial({ color: '#232427', roughness: 0.55, side: THREE.DoubleSide }),
-    ottoman: new THREE.MeshPhysicalMaterial({ color: '#b2a590', map: fabricTex, roughness: 0.95, sheen: 1, sheenRoughness: 0.7, sheenColor: new THREE.Color('#f3e9d9') }),
-    rug: new THREE.MeshPhysicalMaterial({ map: rugTex, roughness: 1, sheen: 0.5, sheenRoughness: 0.9, sheenColor: new THREE.Color('#d6d0c6') }),
+    ottoman: new THREE.MeshPhysicalMaterial({ color: '#b2a590', map: image('ottoman', 'map', tissu), roughness: 0.95, sheen: 1, sheenRoughness: 0.7, sheenColor: new THREE.Color('#f3e9d9') }),
+    rug: new THREE.MeshPhysicalMaterial({ map: image('rug', 'map', rugTex), roughness: 1, sheen: 0.5, sheenRoughness: 0.9, sheenColor: new THREE.Color('#d6d0c6') }),
     tableTop: new THREE.MeshPhysicalMaterial({ color: '#252527', roughness: 0.4, clearcoat: 0.35, clearcoatRoughness: 0.4 }),
     acrylic: new THREE.MeshPhysicalMaterial({ color: '#dfe8f0', roughness: 0.04, transparent: true, opacity: 0.07, clearcoat: 1, clearcoatRoughness: 0.02, depthWrite: false }),
     glass: new THREE.MeshPhysicalMaterial({ color: '#ffffff', roughness: 0.03, transparent: true, opacity: 0.05, clearcoat: 0.5, clearcoatRoughness: 0.03, depthWrite: false }),
@@ -180,8 +196,15 @@ export function buildRoom(renderer, screenMaterial) {
     skin: new THREE.MeshPhysicalMaterial({ color: '#d9a27c', roughness: 0.62, sheen: 0.3, sheenColor: new THREE.Color('#ffb8a0') }),
     hair: new THREE.MeshStandardMaterial({ color: '#2a1d16', roughness: 0.75 }),
     jacket: new THREE.MeshPhysicalMaterial({ color: '#161618', roughness: 0.85, sheen: 0.6, sheenColor: new THREE.Color('#40424a') }),
-    jeans: new THREE.MeshStandardMaterial({ color: '#2a3446', map: fabricTex, roughness: 0.9 }),
+    jeans: new THREE.MeshStandardMaterial({ color: '#2a3446', map: tissu(), roughness: 0.9 }),
   };
+
+  for (const [nom, p] of Object.entries(photos)) {   // les matières photographiées prennent tout de suite leur forme définitive
+    const m = M[nom];
+    if (p.map) m.color.set('#ffffff');
+    if (p.roughnessMap) { m.roughnessMap = p.roughnessMap; m.roughness = 1; }
+    if (p.normalMap) { m.normalMap = p.normalMap; m.normalScale.set(p.relief, p.relief); }
+  }
 
   const add = (geo, mat, x, y, z, parent = scene, shadow = true) => {
     const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z);
@@ -216,7 +239,7 @@ export function buildRoom(renderer, screenMaterial) {
   add(new THREE.BoxGeometry(8, 0.05, 0.012), M.dark, 0, 0.025, 4.494, backWall, false);
   const backDeco = new THREE.Group(); backDeco.position.set(0.2, 0, 4.5); backDeco.rotation.y = Math.PI; backWall.add(backDeco);
   add(rbox(1.3, 0.92, 0.04, 0.005, 2), M.dark, 0, 1.65, 0.03, backDeco);
-  add(new THREE.PlaneGeometry(1.18, 0.8), new THREE.MeshStandardMaterial({ map: art2Tex, roughness: 0.9 }), 0, 1.65, 0.051, backDeco, false);
+  add(new THREE.PlaneGeometry(1.18, 0.8), new THREE.MeshStandardMaterial({ map: art2Tex(), roughness: 0.9 }), 0, 1.65, 0.051, backDeco, false);
   add(rbox(1.6, 0.04, 0.24, 0.006), M.matteBlack, -1.9, 1.05, 0.12, backDeco);
   rangeeLivres(backDeco, -2.55, 1.07, 0.12, 6);
   add(new THREE.CylinderGeometry(0.06, 0.05, 0.18, 24), M.ceramic, -1.4, 1.16, 0.12, backDeco);
@@ -400,8 +423,7 @@ export function buildRoom(renderer, screenMaterial) {
   const TABLEAU = { x: -2.55, y: 1.72, largeur: 0.88, rapport: 0.826 };     // rapport largeur / hauteur de la toile
   const tH = TABLEAU.largeur / TABLEAU.rapport, tW = TABLEAU.largeur;
   const tableau = new THREE.Group(); tableau.position.set(TABLEAU.x, TABLEAU.y, -3.5); scene.add(tableau);
-  const toileTex = new THREE.TextureLoader().load('assets/images/tableau.jpg');
-  toileTex.colorSpace = THREE.SRGBColorSpace; toileTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const toileTex = photo('assets/images/tableau.jpg', true, maxAniso);
   const chant = new THREE.MeshStandardMaterial({ color: '#2a1810', roughness: 0.9 });
   const peinture = new THREE.MeshStandardMaterial({ map: toileTex, roughness: 0.62, bumpMap: toileTex, bumpScale: 0.25 });
   add(new THREE.BoxGeometry(tW, tH, 0.028), [chant, chant, chant, chant, peinture, chant], 0, 0, 0.014 + 0.012, tableau);
@@ -475,7 +497,8 @@ export function buildRoom(renderer, screenMaterial) {
   };
 
   const room = {
-    scene, M, pmrem, screen, tv, backWall, led, tvLight,
+    scene, M, pmrem, ambiance, ambiancePrete, screen, tv, backWall, led, tvLight,
+    photos: new Set([toileTex, ...Object.values(photos).flatMap(p => [p.map, p.roughnessMap, p.normalMap]).filter(Boolean)]),   // images attendues par chargerSalon
     groups: { canape: sofa, plante: plant, lampe: lamp },
     seatRoot: sofa,            // objet sur lequel l'avatar s'assoit (remplacé par le GLB s'il existe)
     shadowLights: [spot, sky],
@@ -728,83 +751,105 @@ function buildSunShell({ x, z0, z1, y0, y1, epaisseur = 0.12, mullions = [], tra
 }
 
 // ---------------------------------------------------------------------
-//  Chargement des ressources optionnelles
+//  Images et modèles de /assets
 // ---------------------------------------------------------------------
+/** Texture d'une photo, encore vide : son image arrive dans chargerSalon. */
+function photo(fichier, couleur, anisotropie) {
+  const t = new THREE.Texture();
+  if (couleur) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = anisotropie; t.userData.fichier = fichier;
+  return t;
+}
 
-/** Vérifie qu'un fichier existe (sans le télécharger). */
-export async function fileExists(url) {
-  try {
-    const r = await fetch(url, { method: 'HEAD', cache: 'no-cache' });
-    const type = r.headers.get('content-type') || '';
-    return r.ok && !type.includes('text/html');
-  } catch { return false; }
+/** Photos des matières (dossiers de OPTIONAL_ASSETS.textures) : { matière: { map, roughnessMap, normalMap, relief } }. */
+function preparerPhotos(anisotropie) {
+  const SORTES = { map: 'couleur.jpg', roughnessMap: 'rugosite.jpg', normalMap: 'normale.jpg' }, photos = {};
+  for (const def of Object.values(OPTIONAL_ASSETS.textures)) {
+    const p = { relief: def.relief ?? 1 };
+    for (const [sorte, nom] of Object.entries(SORTES)) {
+      if (!existe(def.dossier + nom)) continue;
+      const t = p[sorte] = photo(def.dossier + nom, sorte === 'map', anisotropie);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...def.repetition);
+      if (def.rotation) { t.rotation = def.rotation * DEG; t.center.set(0.5, 0.5); }
+    }
+    for (const matiere of def.materiaux) photos[matiere] = p;
+  }
+  return photos;
+}
+
+// Le navigateur sait-il décoder une image à part, sans bloquer la page ? (Safari : à partir de la version 17)
+const DECODE_A_PART = 'createImageBitmap' in window
+  && !(/^((?!chrome|android).)*safari/i.test(navigator.userAgent) && +(/Version\/(\d+)/.exec(navigator.userAgent) || [])[1] < 17);
+
+/** Met l'image d'un fichier dans une texture : elle est décodée tout de suite, et confiée à la carte graphique après `tour`. */
+async function remplir(t, blob, tour) {
+  if (DECODE_A_PART) {
+    const image = await createImageBitmap(blob, { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    await tour;
+    t.image = image; t.flipY = false;
+    t.onUpdate = () => { image.close(); t.onUpdate = null; };   // la carte graphique en a sa copie : on libère la mémoire
+  } else {
+    const image = new Image(); image.src = URL.createObjectURL(blob);
+    await image.decode(); URL.revokeObjectURL(image.src);
+    await tour;
+    t.image = image;
+  }
+  t.needsUpdate = true;
 }
 
 /**
- * Charge HDRI, textures et modèles s'ils existent. Ne bloque jamais :
- * en cas d'absence ou d'erreur, la version procédurale reste en place.
+ * Installe dans le salon les images et les modèles, à mesure qu'ils arrivent. Rien n'est bloquant : une photo absente
+ * est remplacée par un dessin, un modèle absent laisse en place l'objet dessiné en code.
+ *   lireModele(adresse) : lit un modèle 3D ; pret(objet) : un nouvel objet est posé, la carte graphique peut s'y préparer ;
+ *   avatarPose : promesse tenue quand l'avatar est installé. Les photos des matières passent après lui : ces grandes images
+ *   occupent la page et la carte graphique, alors que c'est lui qui demande le plus de préparation.
+ * Renvoie deux promesses : `canape` (il est posé, l'avatar peut s'asseoir) et `tout`.
  */
-export async function loadOptionalAssets(room, renderer, manager, gltfLoader) {
-  const { scene, M } = room;
-  const A = OPTIONAL_ASSETS;
-  const tasks = [];
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+export function chargerSalon(room, renderer, { lireModele, pret, avatarPose }) {
+  const { scene, pmrem } = room, A = OPTIONAL_ASSETS;
 
-  // HDRI (.hdr ou .exr)
-  tasks.push((async () => {
-    for (const url of [].concat(A.hdri)) {
-      if (!(await fileExists(url))) continue;
-      const loader = url.endsWith('.exr') ? new EXRLoader(manager) : new RGBELoader(manager);
-      const tex = await loader.loadAsync(url);
-      tex.mapping = THREE.EquirectangularReflectionMapping;
-      const env = room.pmrem.fromEquirectangular(tex).texture;
-      tex.dispose();
-      scene.environment = env;
-      scene.environmentIntensity = A.hdriIntensite;
+  async function ambiance() {
+    let env = room.ambiance.texture, force = A.hdriIntensite;
+    try {
+      const adresse = URL.createObjectURL(await lire(A.hdri));
+      const Lecteur = A.hdri.endsWith('.exr') ? EXRLoader : (await import('three/addons/loaders/RGBELoader.js')).RGBELoader;
+      const image = await new Lecteur().loadAsync(adresse); URL.revokeObjectURL(adresse);
+      image.mapping = THREE.EquirectangularReflectionMapping;
+      await room.ambiancePrete;
+      env = pmrem.fromEquirectangular(image, image.image.width === 512 ? room.ambiance : null).texture; image.dispose();
       scene.environmentRotation.y = (A.hdriRotation || 0) * DEG;
-      room.envListeners.forEach(cb => cb(env));
-      return;
+    } catch (e) {
+      console.warn('[HDRI] ignoré :', e);
+      const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');   // à défaut : une pièce neutre
+      env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture; force = 0.28;
     }
-  })().catch(e => console.warn('[HDRI] ignoré :', e)));
-
-  // Textures PBR (chaque fichier est facultatif)
-  const texLoader = new THREE.TextureLoader(manager);
-  const FILES = { map: 'couleur.jpg', roughnessMap: 'rugosite.jpg', normalMap: 'normale.jpg' };
-  for (const def of Object.values(A.textures)) {
-    tasks.push((async () => {
-      const maps = {};
-      await Promise.all(Object.entries(FILES).map(async ([key, file]) => {
-        const url = def.dossier + file;
-        if (!(await fileExists(url))) return;
-        const t = await texLoader.loadAsync(url);
-        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...def.repetition); t.anisotropy = maxAniso;
-        if (def.rotation) { t.rotation = def.rotation * DEG; t.center.set(0.5, 0.5); }
-        if (key === 'map') t.colorSpace = THREE.SRGBColorSpace;
-        maps[key] = t;
-      }));
-      if (!Object.keys(maps).length) return;
-      for (const name of def.materiaux) {
-        const mat = M[name];
-        if (!mat) continue;
-        if (maps.map) { mat.map = maps.map; mat.color.set('#ffffff'); }
-        if (maps.roughnessMap) { mat.roughnessMap = maps.roughnessMap; mat.roughness = 1; }
-        if (maps.normalMap) { mat.normalMap = maps.normalMap; mat.normalScale.set(def.relief ?? 1, def.relief ?? 1); }
-        mat.needsUpdate = true;
-      }
-    })().catch(e => console.warn(`[textures ${def.dossier}] ignoré :`, e)));
+    scene.environment = env; scene.environmentIntensity = force;
+    room.envListeners.forEach(cb => cb(env));
   }
 
-  // Modèles GLB
-  for (const [key, def] of Object.entries(A.modeles)) {
-    tasks.push((async () => {
-      if (!(await fileExists(def.fichier))) return;
-      const gltf = await gltfLoader.loadAsync(def.fichier);
-      const ref = def.remplace ? room.groups[def.remplace] : null;
-      const obj = placeModel(scene, gltf.scene, def, ref);
-      if (def.remplace === 'canape') room.seatRoot = obj;
-    })().catch(e => console.warn(`[modèle ${key}] ignoré :`, e)));
+  async function installerPhoto(t) {
+    try { await remplir(t, await lire(t.userData.fichier), avatarPose); }
+    catch (e) {
+      console.warn(`[photo ${t.userData.fichier}] ignorée :`, e);
+      if (!t.userData.secours) return;
+      const dessin = t.userData.secours();
+      t.image = dessin.image; t.repeat.copy(dessin.repeat); t.needsUpdate = true;
+    }
+    renderer.initTexture(t);
   }
-  await Promise.all(tasks);
+
+  async function installerModele([nom, def]) {
+    if (!existe(def.fichier)) return;
+    try {
+      const gltf = await lireModele(def.fichier);
+      const objet = placeModel(scene, gltf.scene, def, def.remplace ? room.groups[def.remplace] : null);
+      if (def.remplace === 'canape') room.seatRoot = objet;
+      pret(objet);
+    } catch (e) { console.warn(`[modèle ${nom}] ignoré :`, e); }
+  }
+
+  const modeles = Object.fromEntries(Object.entries(A.modeles).map(m => [m[0], installerModele(m)]));
+  return { canape: modeles.canape, tout: Promise.all([ambiance(), ...[...room.photos].map(installerPhoto), ...Object.values(modeles)]) };
 }
 
 /** Pose un modèle : orientation, échelle, position (au sol), ombres, teintes ; masque l'objet remplacé. */

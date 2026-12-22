@@ -481,10 +481,13 @@ const GLSL_PANNEAU = /* glsl */`
  * Crée la chevelure en volume sur la tête d'un personnage au repos (debout, non posé).
  *  - tete : maillage de la tête (cheveux peints sur son image de couleur) ;
  *  - axes : { F, U, L } avant, haut et gauche du personnage dans la scène ;
- *  - yeux : les deux os des yeux (pour situer le visage).
+ *  - yeux : les deux os des yeux (pour situer le visage) ;
+ *  - lecture : ce que montre l'image de la tête (où sont les cheveux peints, leur teinte), si le fichier l'a déjà noté.
+ *    C'est le cas de celui du téléphone (assets/telephone/avatar.glb), dont l'image n'a déjà plus de pattes : la coupe
+ *    y est exactement celle de l'ordinateur, sans rien avoir à calculer. Sinon, l'image est lue ici.
  * Renvoie le maillage des cheveux (déjà attaché au squelette), ou null si la tête ne s'y prête pas.
  */
-export function creerCoupe({ tete, axes, yeux, room = null }) {
+export function creerCoupe({ tete, axes, yeux, room = null, lecture = null }) {
   const C = COUPE, g = tete && tete.geometry, mat = tete && tete.material;
   if (!g || !tete.isSkinnedMesh || !mat || !mat.map || !mat.map.image || !g.index || !g.attributes.uv || !yeux || yeux.length < 2 || !yeux[0] || !yeux[1]) return null;
   const P = g.attributes.position, Nn = g.attributes.normal, UV = g.attributes.uv, SI = g.attributes.skinIndex, SW = g.attributes.skinWeight;
@@ -519,15 +522,21 @@ export function creerCoupe({ tete, axes, yeux, room = null }) {
     if (crane[i]) sommet = Math.max(sommet, rep[3 * i + 1]);
   }
   // --- cheveux peints : zone sombre de l'image reliée au haut du crâne ---
-  const graines = [];
-  for (let i = 0; i < n; i++) if (crane[i] && rep[3 * i + 1] > sommet - 0.02) graines.push([UV.getX(i), UV.getY(i)]);
-  const peint = graines.length ? lireCheveuxPeints(mat.map, graines) : null;
-  if (!peint) return null;
-  const masque = new Float32Array(n), dense = new Float32Array(n), dedans = new Float32Array(n);
-  for (let i = 0; i < n; i++) if (crane[i]) {
-    const u = UV.getX(i), v = UV.getY(i);
-    masque[i] = peint.lire(u, v); dense[i] = peint.plein(u, v); dedans[i] = peint.dedans(u, v);
+  const dejaLu = !!lecture && lecture.valeurs.length === 3 * n;
+  if (!dejaLu) {
+    const graines = [];
+    for (let i = 0; i < n; i++) if (crane[i] && rep[3 * i + 1] > sommet - 0.02) graines.push([UV.getX(i), UV.getY(i)]);
+    const carte = graines.length ? lireCheveuxPeints(mat.map, graines) : null;
+    if (!carte) return null;
+    lecture = { valeurs: new Float32Array(3 * n), teinte: carte.teinte.toArray(), seuil: carte.seuil, clarteTeinte: carte.clarteTeinte };
+    for (let i = 0; i < n; i++) if (crane[i]) {
+      const u = UV.getX(i), v = UV.getY(i);
+      lecture.valeurs.set([carte.lire(u, v), carte.plein(u, v), carte.dedans(u, v)], 3 * i);
+    }
   }
+  const teintePeinte = new THREE.Color().fromArray(lecture.teinte);
+  // en chaque sommet : part de cheveux, densité, distance au bord de la chevelure (0 à 1)
+  const masque = i => lecture.valeurs[3 * i], dense = i => lecture.valeurs[3 * i + 1], dedans = i => lecture.valeurs[3 * i + 2];
 
   // --- sommets confondus (coutures de l'image) : mêmes valeurs des deux côtés ---
   const groupe = new Int32Array(n), cles = new Map();
@@ -540,7 +549,7 @@ export function creerCoupe({ tete, axes, yeux, room = null }) {
   }
   const mG = new Float32Array(nbGroupes), dG = new Float32Array(nbGroupes), eG = new Float32Array(nbGroupes), nG = new Float32Array(nbGroupes * 3), cG = new Uint16Array(nbGroupes);
   for (let i = 0; i < n; i++) {
-    const k = groupe[i]; mG[k] += masque[i]; dG[k] += dense[i]; eG[k] += dedans[i]; cG[k]++;
+    const k = groupe[i]; mG[k] += masque(i); dG[k] += dense(i); eG[k] += dedans(i); cG[k]++;
     nG[3 * k] += Nn.getX(i); nG[3 * k + 1] += Nn.getY(i); nG[3 * k + 2] += Nn.getZ(i);
   }
   for (let k = 0; k < nbGroupes; k++) {
@@ -681,8 +690,8 @@ export function creerCoupe({ tete, axes, yeux, room = null }) {
   const ombreTete = k => 1 - (1 - C.ombre) * OG[k] * (1 - FR[k]);
 
   // --- pattes : sur la photo de la tête aussi, la peau remplace les cheveux peints devant l'oreille ---
-  let pattesEffacees = false;
-  if (sansPattes) {
+  let pattesEffacees = dejaLu;
+  if (sansPattes && !dejaLu) {
     const gauche = new Float32Array(n), droite = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       if (!crane[i]) continue;
@@ -691,7 +700,7 @@ export function creerCoupe({ tete, axes, yeux, room = null }) {
       const v = zonePatte(x, y, z) * (1 - S(z, -0.026, -0.016)) * S(y, -0.075, -0.06) * (1 - S(Math.abs(x), demiLargeur + 0.001, demiLargeur + 0.004));
       if (x > 0) gauche[i] = v; else droite[i] = v;
     }
-    pattesEffacees = effacerCheveuxPeints(mat.map, g, [gauche, droite], peint.seuil);
+    pattesEffacees = effacerCheveuxPeints(mat.map, g, [gauche, droite], lecture.seuil);
   }
 
   // --- triangles du cuir chevelu ---
@@ -915,8 +924,8 @@ export function creerCoupe({ tete, axes, yeux, room = null }) {
     uPixel: { value: 0.001 }, uLisse: { value: 0 }, uSoleil: { value: 1 }, uRugosite: { value: C.rugosite },
     uBrins: { value: new THREE.Vector4(C.grosseur, C.fondSombre, C.enveloppe, C.refletAmbiance) },
     uAspect: { value: new THREE.Vector4(C.nuance, C.racines, C.reflet, C.finesseReflet) },
-    uTeinte: { value: peint.teinte.clone().lerp(new THREE.Color(peint.clarteTeinte, peint.clarteTeinte, peint.clarteTeinte), C.gris).multiplyScalar(C.clarte) },
-    uClarteTeinte: { value: peint.clarteTeinte },
+    uTeinte: { value: teintePeinte.clone().lerp(new THREE.Color(lecture.clarteTeinte, lecture.clarteTeinte, lecture.clarteTeinte), C.gris).multiplyScalar(C.clarte) },
+    uClarteTeinte: { value: lecture.clarteTeinte },
   };
   // (rugosité : celle de la tête et de son image, que le dessin remplace par celle des mèches sauf là où elles se fondent dans la photo)
   const m = new THREE.MeshStandardMaterial({ name: 'cheveux', map: mat.map, roughness: mat.roughness, roughnessMap: mat.roughnessMap || null, metalness: 0, side: THREE.DoubleSide, alphaToCoverage: true, vertexColors: true });
@@ -978,10 +987,11 @@ export function creerCoupe({ tete, axes, yeux, room = null }) {
     const cible = renderer.getRenderTarget();
     const h = cible ? cible.height : renderer.getDrawingBufferSize(taille).y;
     U.uPixel.value = 2 / (camera.projectionMatrix.elements[5] * Math.max(1, h));
-    U.uLisse.value = cible && cible.samples >= 4 ? 1 : 0;   // avec un lissage léger (qualité moyenne, téléphones), des bords fondus donneraient une trame de points : chaque mèche est alors dessinée pleine
+    U.uLisse.value = (cible ? cible.samples : renderer.lissageEcran || 0) >= 4 ? 1 : 0;   // avec un lissage léger (qualité moyenne), des bords fondus donneraient une trame de points : chaque mèche est alors dessinée pleine
     U.uSoleil.value = renderer.shadowMap.enabled ? 1 : C.refletSansOmbres;
   };
   cheveux.userData.reglages = U;
-  cheveux.userData.infos = { meches: nr, touffes: guides.length, sommets: nSom, triangles: nInd / 3, sommet, arriere, demiLargeur, centre, ovale, ecartOvale, teinte: peint.teinte.toArray(), echelle, oreille, pattesEffacees };
+  cheveux.userData.lecture = lecture;   // recopié dans le fichier du téléphone par brouillons/outils/alleger_telephone.mjs
+  cheveux.userData.infos = { meches: nr, touffes: guides.length, sommets: nSom, triangles: nInd / 3, sommet, arriere, demiLargeur, centre, ovale, ecartOvale, teinte: lecture.teinte, echelle, oreille, pattesEffacees };
   return cheveux;
 }

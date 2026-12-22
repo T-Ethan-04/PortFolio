@@ -1,13 +1,15 @@
 // =====================================================================
-//  effects.js — Rendu "cinéma" : vignettage, grain, aberration
+//  effects.js — Rendu "cinéma" sur ordinateur : vignettage, grain, aberration
 //  chromatique légère sur les bords. Très peu coûteux (une seule passe).
 //  Et le dessin du salon avec lissage des contours (PasseScene).
+//  Réglages dans cinema.js ; sur téléphone, voir rendu_telephone.js.
 // =====================================================================
 import * as THREE from 'three';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { CopyShader } from 'three/addons/shaders/CopyShader.js';
+import { CINEMA, forces } from './cinema.js';
 
 // ---------------------------------------------------------------------
 //  Dessin du salon, contours lissés (MSAA). Seule cette étape a besoin du
@@ -42,12 +44,6 @@ export class PasseScene extends RenderPass {
   dispose() { this.cible.dispose(); this.copie.material.dispose(); this.copie.dispose(); }
 }
 
-export const CINEMA = {
-  vignettage: 0.42,   // assombrissement des coins (0 = aucun)
-  grain: 0.028,       // grain de pellicule (0 = aucun)
-  aberration: 0.0018, // décalage des couleurs sur les bords (0 = aucun)
-};
-
 const CinematicShader = {
   uniforms: {
     tDiffuse: { value: null },
@@ -80,15 +76,14 @@ const CinematicShader = {
 
 export function createCinematicPass() {
   const pass = new ShaderPass(CinematicShader);
-  pass.targets = { vignette: CINEMA.vignettage, grain: CINEMA.grain, ca: CINEMA.aberration };
   /** Ajuste en douceur l'effet (atténué sur l'écran de la télé pour la lisibilité). */
   pass.tick = (dt, aspect, onTV) => {
-    const u = pass.uniforms, k = 1 - Math.exp(-dt * 3);
+    const u = pass.uniforms, k = 1 - Math.exp(-dt * 3), f = forces(onTV);
     u.uTime.value += dt;
     u.uAspect.value = aspect;
-    u.uVignette.value += ((onTV ? 0.12 : pass.targets.vignette) - u.uVignette.value) * k;
-    u.uCA.value += ((onTV ? 0 : pass.targets.ca) - u.uCA.value) * k;
-    u.uGrain.value += ((onTV ? pass.targets.grain * 0.4 : pass.targets.grain) - u.uGrain.value) * k;
+    u.uVignette.value += (f.vignettage - u.uVignette.value) * k;
+    u.uCA.value += (f.aberration - u.uCA.value) * k;
+    u.uGrain.value += (f.grain - u.uGrain.value) * k;
   };
   return pass;
 }

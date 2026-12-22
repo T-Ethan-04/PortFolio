@@ -91,6 +91,7 @@ export class TVMenu {
     this.texture.anisotropy = 8;
     this.material = createScreenMaterial(this.texture);
     this.uniforms = this.material.uniforms;
+    this.dansLaPage = false;   // vrai quand la page affiche elle-même le canvas (tele_page.js) : l'image du salon n'a plus à le suivre
 
     const start = this.sections.findIndex(s => s.id === content.reglages.sectionDepart);
     this.sel = Math.max(0, start);   // vignette sélectionnée (accueil)
@@ -187,7 +188,7 @@ export class TVMenu {
     }
     this.canvas.width = l; this.canvas.height = h;
     this.texture.magFilter = filtre;
-    this.texture.dispose();   // une image envoyée à la carte graphique ne change pas de taille : elle est recréée au prochain dessin
+    if (!this.dansLaPage) this.texture.dispose();   // une image envoyée à la carte graphique ne change pas de taille : elle est recréée au prochain dessin
     this.draw();
   }
 
@@ -227,6 +228,7 @@ export class TVMenu {
       if (this.trans.p >= 1) { const fin = this.trans.fin; this.trans = null; if (fin) fin(); }
       animating = true;
     }
+    this.anime = animating;   // l'interface bouge (défilement, lancement…)
     if (animating || this.dirty) this.draw();
   }
 
@@ -258,7 +260,7 @@ export class TVMenu {
     this.partie('drawHeader');
     g.restore();
     if (this.trans) this.regions = [];   // aucun clic pendant une animation
-    this.texture.needsUpdate = true;
+    if (!this.dansLaPage) this.texture.needsUpdate = true;
   }
 
   /** Barre du haut : profil à gauche, état (wifi, manette, heure) à droite. */
@@ -1321,12 +1323,14 @@ function createScreenMaterial(uiTexture) {
       uBg2: { value: new THREE.Color('#0a1d45') },
       uBoost: { value: 1.12 },
       uHover: { value: 0 },
+      uInterface: { value: 1 },   // téléphone : 0 quand la page affiche elle-même l'interface (tele_page.js)
+      uBrut: { value: 0 },        // téléphone : 1 = l'interface garde ses couleurs exactes, comme dans la page ; 0 = couleurs vues du canapé
     },
     vertexShader: /* glsl */`
       varying vec2 vUv;
       void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */`
-      uniform sampler2D uUI; uniform float uTime, uBoost, uHover;
+      uniform sampler2D uUI; uniform float uTime, uBoost, uHover, uInterface, uBrut;
       uniform vec3 uColA, uColB, uBg0, uBg1, uBg2;
       varying vec2 vUv;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -1361,11 +1365,20 @@ function createScreenMaterial(uiTexture) {
         col += vec3(0.6, 0.75, 1.0) * tw * smoothstep(0.35, 0.0, length(fract(gp) - 0.5)) * 0.45;
         // interface dessinée sur le canvas
         vec4 ui = texture2D(uUI, vUv);
+        #ifdef CINEMA
+          ui.a *= uInterface; vec3 fond = col;
+        #endif
         col = mix(col, ui.rgb, ui.a);
         col *= uBoost * (1.0 + 0.12 * uHover);
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        #ifdef CINEMA
+          // téléphone (rendu_telephone.js) : en approchant de la télé, l'interface prend l'aspect exact qu'elle aura dans la page
+          vec3 seul = linearToOutputTexel(vec4(cinema(fond * uBoost), 1.0)).rgb;
+          vec3 page = mix(seul, linearToOutputTexel(vec4(ui.rgb, 1.0)).rgb, ui.a);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, page, uBrut * (1.0 - uGrain.z));   // (sauf dans la petite image des halos, qui ne retient que les lumières vives)
+        #endif
       }`,
   });
 }
