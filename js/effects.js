@@ -18,7 +18,35 @@ import { CINEMA, forces } from './cinema.js';
 //  chaque effet repassait par un tampon lissé : du travail perdu pour la
 //  carte graphique.) Le temps gagné sert à calculer l'image à la pleine
 //  finesse de l'écran.
+//
+//  Très haute définition : quand la carte graphique le permet, le salon est
+//  dessiné plus fin que l'écran (`finesse` points par pixel dans chaque
+//  sens, jusqu'à 2), puis réduit à la taille de l'image. Chaque pixel devient
+//  la moyenne de tout ce qu'il couvre : plus de contours en escalier, et les
+//  petits détails (visage, textes, lattes) restent justes. Les effets
+//  suivants travaillent à la taille de l'image : ils ne coûtent pas plus cher.
 // ---------------------------------------------------------------------
+const REDUCTION = /* glsl */`
+  uniform sampler2D tImage; uniform vec2 uTaille, uPas;   // taille de l'image fine, et nombre de ses points par pixel
+  varying vec2 vUv;
+  // La moyenne se fait sur les couleurs telles que l'œil les verra, pas sur la lumière brute : sinon, le bord d'une lampe, bien
+  // plus lumineux que le reste, garderait ses escaliers.
+  vec3 versOeil(vec3 c) { c = clamp(c, 0.0, 6e4); return sqrt(c / (1.0 + max(c.r, max(c.g, c.b)))); }
+  vec3 versLumiere(vec3 c) { c *= c; return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-4); }
+  void main() {
+    vec2 debut = vUv * uTaille - uPas * 0.5, fin = debut + uPas;   // ce que couvre ce pixel, en points de l'image fine
+    ivec2 coin = ivec2(floor(debut + 1e-3)), bord = ivec2(uTaille) - 1;
+    vec3 somme = vec3(0.0); float poids = 0.0;
+    for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) {
+      ivec2 i = coin + ivec2(x, y);
+      vec2 part = clamp(min(fin, vec2(i) + 1.0) - max(debut, vec2(i)), 0.0, 1.0);   // part de ce point qui tombe dans le pixel
+      float p = part.x * part.y;
+      if (p < 1e-3) continue;
+      somme += versOeil(texelFetch(tImage, clamp(i, ivec2(0), bord), 0).rgb) * p; poids += p;
+    }
+    gl_FragColor = vec4(versLumiere(somme / poids), 1.0);
+  }`;
+
 export class PasseScene extends RenderPass {
   constructor(scene, camera) {
     super(scene, camera);
@@ -28,20 +56,35 @@ export class PasseScene extends RenderPass {
       vertexShader: CopyShader.vertexShader, fragmentShader: CopyShader.fragmentShader,
       depthTest: false, depthWrite: false,
     }));
+    this.finesse = 1;
+    this.reduction = new FullScreenQuad(new THREE.ShaderMaterial({
+      uniforms: { tImage: { value: null }, uTaille: { value: new THREE.Vector2() }, uPas: { value: new THREE.Vector2() } },
+      vertexShader: CopyShader.vertexShader, fragmentShader: REDUCTION,
+      depthTest: false, depthWrite: false,
+    }));
   }
   /** Lissage des contours : 4, 2 ou 0 (aucun : le salon est alors dessiné directement dans la chaîne d'effets). */
   setLissage(n) {
     if (this.cible.samples !== n) { this.cible.samples = n; this.cible.dispose(); }
   }
-  setSize(w, h) { this.cible.setSize(w, h); }
-  render(renderer, writeBuffer, readBuffer, dt, masque) {
-    if (!this.cible.samples || this.renderToScreen) return super.render(renderer, writeBuffer, readBuffer, dt, masque);
-    super.render(renderer, writeBuffer, this.cible, dt, masque);
-    this.copie.material.uniforms.tDiffuse.value = this.cible.texture;
-    renderer.setRenderTarget(readBuffer);
-    this.copie.render(renderer);
+  /** Points dessinés pour un pixel de l'image, dans chaque sens (1 à 2). À suivre d'un setSize. */
+  setFinesse(f) { this.finesse = f; }
+  setSize(w, h) {
+    const { uTaille, uPas } = this.reduction.material.uniforms;
+    uTaille.value.set(Math.round(w * this.finesse), Math.round(h * this.finesse));
+    uPas.value.set(uTaille.value.x / Math.floor(w), uTaille.value.y / Math.floor(h));
+    this.cible.setSize(uTaille.value.x, uTaille.value.y);
   }
-  dispose() { this.cible.dispose(); this.copie.material.dispose(); this.copie.dispose(); }
+  render(renderer, writeBuffer, readBuffer, dt, masque) {
+    const fine = this.finesse > 1;
+    if ((!this.cible.samples && !fine) || this.renderToScreen) return super.render(renderer, writeBuffer, readBuffer, dt, masque);
+    super.render(renderer, writeBuffer, this.cible, dt, masque);
+    const suite = fine ? this.reduction : this.copie;
+    suite.material.uniforms[fine ? 'tImage' : 'tDiffuse'].value = this.cible.texture;
+    renderer.setRenderTarget(readBuffer);
+    suite.render(renderer);
+  }
+  dispose() { this.cible.dispose(); for (const q of [this.copie, this.reduction]) { q.material.dispose(); q.dispose(); } }
 }
 
 const CinematicShader = {
@@ -86,6 +129,33 @@ export function createCinematicPass() {
     u.uGrain.value += (f.grain - u.uGrain.value) * k;
   };
   return pass;
+}
+
+// ---------------------------------------------------------------------
+//  Ombres de contact (GTAOPass) : elles sont calculées deux fois moins
+//  fines que l'image, pour aller vite. Au moment de les poser, chaque pixel
+//  prend l'ombre de ceux de ses voisins qui ont sa couleur : elle s'arrête
+//  net au contour des objets. Sinon, elle déborde d'un objet sur l'autre et
+//  laisse une file de tirets clairs le long des bords.
+// ---------------------------------------------------------------------
+export function affinerContacts(gtao) {
+  const pose = gtao.blendMaterial;
+  pose.uniforms.tImage = gtao.copyMaterial.uniforms.tDiffuse;   // l'image, que GTAOPass vient de recopier
+  pose.fragmentShader = /* glsl */`
+    uniform float intensity; uniform sampler2D tDiffuse, tImage; varying vec2 vUv;
+    vec3 teinte(vec2 uv) { vec3 c = clamp(texture2D(tImage, uv).rgb, 0.0, 6e4); return sqrt(c / (1.0 + c)); }
+    void main() {
+      vec2 n = vec2(textureSize(tDiffuse, 0)), p = vUv * n - 0.5, coin = floor(p), f = p - coin;   // place du pixel entre les quatre ombres voisines
+      vec3 ici = teinte(vUv);
+      float somme = 0.0, total = 0.0;
+      for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) {
+        vec2 uv = (coin + vec2(x, y) + 0.5) / n;
+        vec3 ecart = teinte(uv) - ici;
+        float poids = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y) * (exp(-40.0 * dot(ecart, ecart)) + 1e-4);
+        if (poids > 0.0) { somme += texture2D(tDiffuse, uv).r * poids; total += poids; }
+      }
+      gl_FragColor = vec4(vec3(mix(1.0, total > 0.0 ? somme / total : 1.0, intensity)), 1.0);
+    }`;
 }
 
 // ---------------------------------------------------------------------

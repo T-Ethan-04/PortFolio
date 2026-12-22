@@ -13,7 +13,7 @@
 // =====================================================================
 import { pageParagraphs, elementLink } from './content.js';
 import { maintenant } from './eclairage.js';
-import { font, rr, drawIcon, wrap, clampLines, ellipsize, fitFont, fitWrap, decouper, iconeDuLien, libelleDuLien, initials } from './dessin.js';
+import { font, rr, drawIcon, wrap, clampLines, ellipsize, fitFont, fitWrap, decouper, iconeDuLien, libelleDuLien, initials, photoRonde } from './dessin.js';
 
 const W = 1120, H = 630, MARGE = 40;
 const ZONE = { x: MARGE, y: 128, w: W - 2 * MARGE, h: 486 };   // zone de contenu, sous la barre de titre
@@ -145,12 +145,10 @@ function page_profil(s) {
   g.strokeStyle = 'rgba(255,255,255,.12)'; g.lineWidth = 1.5; g.stroke();
   // photo ou initiales
   const R = 72, py = y0 + 106;
-  g.save(); g.beginPath(); g.arc(cx, py, R, 0, 7); g.closePath();
-  if (this.portrait && this.portrait.ok) {
-    g.clip();
-    const im = this.portrait.el, k = Math.max(2 * R / im.width, 2 * R / im.height);
-    g.drawImage(im, cx - im.width * k / 2, py - im.height * k / 2, im.width * k, im.height * k);
-  } else {
+  g.save();
+  if (this.portrait && this.portrait.ok) photoRonde(g, this.portrait.el, cx, py, R, this.canvas.height / this.F.H);
+  else {
+    g.beginPath(); g.arc(cx, py, R, 0, 7); g.closePath();
     const pg = g.createLinearGradient(cx - R, py - R, cx + R, py + R);
     pg.addColorStop(0, s.couleurs[0]); pg.addColorStop(1, s.couleurs[1]);
     g.fillStyle = pg; g.fill();
@@ -236,7 +234,7 @@ function mesurerCarte(menu, el, i, w) {
   const g = menu.g, a = menu.actionDe(el, i);
   g.font = font(700, 30); const t = wrap(g, el.texte, w - 72);
   g.font = font(400, 25); const d = wrap(g, el.detail || pageParagraphs(el)[0] || '', w - 54);
-  const action = a === 'lien' ? elementLink(el).texte + '  ↗' : a ? 'Ouvrir la fiche  ›' : '';
+  const action = a === 'lien' ? (el.texteLien || libelleDuLien(elementLink(el))) + '  ↗' : a ? 'Ouvrir la fiche  ›' : '';
   return { t, d, action, h: 28 + t.length * 38 + (d.length ? 10 + d.length * 34 : 0) + (action ? 50 : 0) + 18 };
 }
 

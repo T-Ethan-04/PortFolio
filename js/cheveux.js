@@ -396,6 +396,7 @@ const GLSL_SOMMET_RUBAN = /* glsl */`
 `;
 const GLSL_FRAGMENT_DEBUT = /* glsl */`
   uniform float uLisse;     // 1 : bords fondus (lissage des contours actif)
+  uniform float uPleine;    // part du pixel qu'une mèche doit couvrir pour garder ses bords fondus (0 : toutes les gardent)
   uniform float uSoleil;    // part gardée du reflet du soleil et des spots (1 quand les ombres sont calculées)
   uniform float uRugosite;  // rugosité des mèches (celle de la tête vient de son image)
   uniform vec4 uBrins;
@@ -433,8 +434,8 @@ const GLSL_FRAGMENT_COULEUR = /* glsl */`
       float bord = 1.0 - smoothstep( 0.5, 1.0, abs( vParm.y ) );
       float pointe = 1.0 - smoothstep( 0.84, 1.0, vParm.x );
       a = vCouv.x * bord * pointe;
-      if ( uLisse > 0.5 ) { if ( a < 0.04 ) discard; }
-      else { if ( a < 0.12 + 0.6 * fract( alea * 7.13 ) ) discard; a = 1.0; }      // sans lissage : chaque mèche est gardée ou non, sans clignoter
+      if ( uLisse > 0.5 && vCouv.x >= uPleine * ( 0.8 + 0.4 * fract( alea * 17.77 ) ) ) { if ( a < 0.04 ) discard; }
+      else { if ( a < 0.12 + 0.6 * fract( alea * 7.13 ) ) discard; a = 1.0; }      // sans lissage, ou mèche trop fine : elle est gardée ou non, sans clignoter
       ombre = mix( uAspect.y, 1.0, smoothstep( 0.0, 0.9, vParm.w ) );                // les racines sont dans l'ombre des cheveux voisins
       vec3 teinte = uTeinte * mix( 1.0, clamp( clarteCarte / uClarteTeinte, 0.7, 1.4 ), 0.5 ) * ( 1.0 + uAspect.x * ( alea - 0.5 ) * 2.0 ) * ombre;
       diffuseColor.rgb = mix( diffuseColor.rgb, teinte, plein );                     // dans le dégradé, la mèche prend la couleur peinte à son pied
@@ -921,7 +922,7 @@ export function creerCoupe({ tete, axes, yeux, room = null, lecture = null }) {
 
   // --- matériau : celui d'une surface mate, complété par le dessin des mèches et le reflet des cheveux ---
   const U = {
-    uPixel: { value: 0.001 }, uLisse: { value: 0 }, uSoleil: { value: 1 }, uRugosite: { value: C.rugosite },
+    uPixel: { value: 0.001 }, uLisse: { value: 0 }, uPleine: { value: 0 }, uSoleil: { value: 1 }, uRugosite: { value: C.rugosite },
     uBrins: { value: new THREE.Vector4(C.grosseur, C.fondSombre, C.enveloppe, C.refletAmbiance) },
     uAspect: { value: new THREE.Vector4(C.nuance, C.racines, C.reflet, C.finesseReflet) },
     uTeinte: { value: teintePeinte.clone().lerp(new THREE.Color(lecture.clarteTeinte, lecture.clarteTeinte, lecture.clarteTeinte), C.gris).multiplyScalar(C.clarte) },
@@ -988,6 +989,7 @@ export function creerCoupe({ tete, axes, yeux, room = null, lecture = null }) {
     const h = cible ? cible.height : renderer.getDrawingBufferSize(taille).y;
     U.uPixel.value = 2 / (camera.projectionMatrix.elements[5] * Math.max(1, h));
     U.uLisse.value = (cible ? cible.samples : renderer.lissageEcran || 0) >= 4 ? 1 : 0;   // avec un lissage léger (qualité moyenne), des bords fondus donneraient une trame de points : chaque mèche est alors dessinée pleine
+    U.uPleine.value = renderer.lissageEcran ? 0 : 0.7;   // ordinateur : à moitié transparentes, les mèches trop fines entoureraient la tête d'un halo de points
     U.uSoleil.value = renderer.shadowMap.enabled ? 1 : C.refletSansOmbres;
   };
   cheveux.userData.reglages = U;

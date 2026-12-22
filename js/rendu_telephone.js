@@ -123,7 +123,7 @@ function preparerMateriau(m, o) {
 }
 
 /**
- * @param o.mode        () => 'loading' | 'intro' | 'room' | 'flying' | 'tv' | 'debug'
+ * @param o.mode        () => 'loading' | 'intro' | 'room' | 'flying' | 'tv' | 'tableau' | 'debug'
  * @param o.trop        appelé une fois si le téléphone peine encore à la finesse la plus basse
  * @param o.qualite     qualité forcée (?qualite=…) ou null ; o.auto : corrections automatiques permises
  */
@@ -265,6 +265,8 @@ export function creerRendu({ renderer, scene, camera, room, mode, trop, qualite,
     arriverTele() { oublierMesures(); },
     quitterTele() { oublierMesures(); toutesOmbres(); },
     retourSalon() { oublierMesures(); },
+    arriverTableau() { oublierMesures(); },
+    quitterTableau() { oublierMesures(); },
     redimensionner() { regler(finesse); },
     /**
      * Dessine une image. `reel` : temps écoulé depuis la précédente ; `surTele` : on regarde la télé de près ;

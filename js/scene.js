@@ -65,6 +65,8 @@ const TASSEAUX = { x0: 1.0, x1: 2.7, nombre: 27 };
 const THERMOSTAT = { x: -3.42, y: 1.42 };   // position sur le mur de la télé (mètres)
 const MEUBLE = { x0: -1.7, x1: 2.7, bas: 0.22, haut: 0.62, profondeur: 0.42 };
 
+const NETTETE_DE_PRES = 0.2;   // tableau vu de près : renforcement des contours (0 = aucun)
+
 const rnd = (a, b) => a + Math.random() * (b - a);
 const DEG = Math.PI / 180;
 
@@ -289,17 +291,17 @@ export function buildRoom(renderer, screenMaterial) {
   const etagere = (x0, x1, y) => add(rbox(x1 - x0, 0.04, 0.26, 0.004), M.matteBlack, (x0 + x1) / 2, y, zEtagere);
   etagere(0.82, 2.72, 2.12); etagere(1.5, 2.72, 1.62); etagere(1.55, 2.72, 1.14);
   // étagère du haut : vase bouteille, livres posés, sphère en verre ambré
-  add(new THREE.LatheGeometry(profil([[0, 0], [0.055, 0], [0.07, 0.06], [0.06, 0.13], [0.022, 0.18], [0.02, 0.24], [0.026, 0.245], [0, 0.245]]), 40), M.blackCeramic, 1.02, 2.14, zEtagere);
+  add(new THREE.LatheGeometry(vase([[0.055, 0], [0.07, 0.06], [0.06, 0.13], [0.022, 0.18], [0.02, 0.24]], [[0.026, 0.245], [0, 0.245]]), 40), M.blackCeramic, 1.02, 2.14, zEtagere);
   pileLivres(scene, 1.55, 2.14, zEtagere, [[0.26, 0.035, '#efebe4'], [0.24, 0.03, '#2a2a2b'], [0.22, 0.028, '#cdbfae']]);
   add(new THREE.CylinderGeometry(0.035, 0.045, 0.02, 32), M.brass, 2.35, 2.15, zEtagere);
   add(new THREE.SphereGeometry(0.085, 48, 32), M.amberGlass, 2.35, 2.245, zEtagere);
   // étagère du milieu : rangée de livres, petit vase blanc
   rangeeLivres(scene, 1.88, 1.64, zEtagere, 12);
-  add(new THREE.LatheGeometry(profil([[0, 0], [0.04, 0], [0.05, 0.05], [0.03, 0.12], [0.034, 0.15], [0, 0.15]]), 32), M.ceramic, 1.66, 1.64, zEtagere);
+  add(new THREE.LatheGeometry(vase([[0.04, 0], [0.05, 0.05], [0.03, 0.12], [0.034, 0.15]], [[0, 0.15]]), 32), M.ceramic, 1.66, 1.64, zEtagere);
   // étagère du bas : vase en U et deux soliflores noirs
   const u = new THREE.CatmullRomCurve3([[-0.08, 0.2], [-0.08, 0.06], [-0.04, 0.0], [0.04, 0.0], [0.08, 0.06], [0.08, 0.2]].map(([x, y]) => new THREE.Vector3(x, y, 0)));
   add(new THREE.TubeGeometry(u, 64, 0.032, 24), M.blackCeramic, 2.25, 1.16 + 0.032, zEtagere);
-  for (const [x, hh] of [[1.82, 0.16], [1.93, 0.11]]) add(new THREE.LatheGeometry(profil([[0, 0], [0.03, 0], [0.034, hh * 0.4], [0.012, hh * 0.85], [0.014, hh], [0, hh]]), 28), M.blackCeramic, x, 1.16, zEtagere);
+  for (const [x, hh] of [[1.82, 0.16], [1.93, 0.11]]) add(new THREE.LatheGeometry(vase([[0.03, 0], [0.034, hh * 0.4], [0.012, hh * 0.85], [0.014, hh]], [[0, hh]]), 28), M.blackCeramic, x, 1.16, zEtagere);
 
   // =================================================================
   //  MEUBLE TV SUSPENDU (façades anthracite, plateau en chêne)
@@ -353,9 +355,9 @@ export function buildRoom(renderer, screenMaterial) {
   }
 
   // déco du plateau : vase blanc et branches séchées, coupelle, champignon noir, livres
-  add(new THREE.LatheGeometry(profil([[0, 0], [0.07, 0], [0.105, 0.09], [0.1, 0.2], [0.06, 0.3], [0.052, 0.33], [0.058, 0.335], [0, 0.335]]), 48), M.ceramic, -1.32, yTop, -3.3);
+  add(new THREE.LatheGeometry(vase([[0.07, 0], [0.105, 0.09], [0.1, 0.2], [0.06, 0.3], [0.052, 0.33]], [[0.058, 0.335], [0, 0.335]]), 48), M.ceramic, -1.32, yTop, -3.3);
   branchesSechees(scene, -1.32, yTop + 0.3, -3.3, M);
-  add(new THREE.LatheGeometry(profil([[0, 0], [0.05, 0], [0.09, 0.035], [0.095, 0.05], [0.088, 0.05], [0.045, 0.012], [0, 0.012]]), 40), M.ceramic, -0.98, yTop, -3.22);
+  add(new THREE.LatheGeometry(vase([[0.05, 0], [0.09, 0.035], [0.095, 0.05]], [[0.088, 0.05], [0.045, 0.012], [0, 0.012]]), 40), M.ceramic, -0.98, yTop, -3.22);
   add(new THREE.CylinderGeometry(0.012, 0.016, 0.1, 20), M.matteBlack, -0.8, yTop + 0.05, -3.3);
   add(new THREE.SphereGeometry(0.06, 32, 12, 0, Math.PI * 2, 0, Math.PI / 2), M.matteBlack, -0.8, yTop + 0.095, -3.3);
   pileLivres(scene, 2.3, yTop, -3.25, [[0.3, 0.04, '#1d1d1e'], [0.27, 0.032, '#efebe4'], [0.25, 0.028, '#bfb3a3']]);
@@ -425,7 +427,7 @@ export function buildRoom(renderer, screenMaterial) {
   const tableau = new THREE.Group(); tableau.position.set(TABLEAU.x, TABLEAU.y, -3.5); scene.add(tableau);
   const toileTex = photo('assets/images/tableau.jpg', true, maxAniso);
   const chant = new THREE.MeshStandardMaterial({ color: '#2a1810', roughness: 0.9 });
-  const peinture = new THREE.MeshStandardMaterial({ map: toileTex, roughness: 0.62, bumpMap: toileTex, bumpScale: 0.25 });
+  const peinture = netDePres(new THREE.MeshStandardMaterial({ map: toileTex, roughness: 0.62, bumpMap: toileTex, bumpScale: 0.25 }));
   add(new THREE.BoxGeometry(tW, tH, 0.028), [chant, chant, chant, chant, peinture, chant], 0, 0, 0.014 + 0.012, tableau);
   // caisse américaine en noyer : 4 baguettes autour de la toile, avec un jour de 7 mm
   const noyer = new THREE.MeshStandardMaterial({ color: '#3a271b', roughness: 0.5 });
@@ -444,6 +446,9 @@ export function buildRoom(renderer, screenMaterial) {
   const lumiereTableau = new THREE.SpotLight('#ffcf9a', 4, 0, 1.05, 1, 2);
   lumiereTableau.position.set(0, yL - 0.02, zL); tableau.add(lumiereTableau);
   lumiereTableau.target.position.set(0, -0.35, 0); tableau.add(lumiereTableau.target);
+  const LISEUSE = 0.17;   // hauteur qu'elle occupe au-dessus du cadre
+  const zoneTableau = new THREE.Mesh(new THREE.BoxGeometry(W + 0.06, Hc + LISEUSE + 0.06, 0.24), new THREE.MeshBasicMaterial());
+  zoneTableau.position.set(0, LISEUSE / 2, 0.12); zoneTableau.visible = false; tableau.add(zoneTableau);   // zone de clic : la toile, son cadre et sa liseuse
 
   // =================================================================
   //  THERMOSTAT (mur de la télé, entre la baie et le tableau)
@@ -513,6 +518,8 @@ export function buildRoom(renderer, screenMaterial) {
     baie: BAIE,
     // thermostat : zone de clic et écran (dessiné par meteo.js)
     thermostat: { groupe: thermo, zones: [zoneThermostat], canvas: ecranThermo, texture: texThermo },
+    // tableau : zone de clic, et mesures du cadre pour le voir de près (main.js)
+    tableau: { zones: [zoneTableau], centre: tableau.position, largeur: W, hauteur: Hc, epaisseur: prof, liseuse: LISEUSE },
     // enceintes : zones de clic et LED (pilotées par main.js / musique.js)
     enceinte: {
       zones: zonesEnceintes, led: ledEnceinte,
@@ -554,6 +561,11 @@ export function buildRoom(renderer, screenMaterial) {
 
   // ---------- petits objets ----------
   function profil(points) { return points.map(([x, y]) => new THREE.Vector2(x, y)); }
+  /** Profil d'un vase : une courbe qui passe par tous les points du `galbe`, depuis le pied ; le `bord` garde ses angles. */
+  function vase(galbe, bord) {
+    const courbe = new THREE.CatmullRomCurve3(galbe.map(([x, y]) => new THREE.Vector3(x, y, 0))).getPoints(24);
+    return [...profil([[0, 0]]), ...courbe, ...profil(bord)];
+  }
   /** Haut-parleur coaxial face à +z : membrane, suspension, cercle et dôme en laiton. */
   function hautParleur(parent, x, y, z, r) {
     const cone = new THREE.Mesh(new THREE.LatheGeometry([new THREE.Vector2(0.001, -0.016), new THREE.Vector2(r * 0.3, -0.013), new THREE.Vector2(r * 0.9, 0)], 48), M.membrane);
@@ -753,6 +765,36 @@ function buildSunShell({ x, z0, z1, y0, y1, epaisseur = 0.12, mullions = [], tra
 // ---------------------------------------------------------------------
 //  Images et modèles de /assets
 // ---------------------------------------------------------------------
+/**
+ * Image vue de très près : agrandie par la carte graphique, elle serait floue. Ici, dès qu'un point de l'image couvre
+ * plus d'un point de l'écran, elle est agrandie avec soin (interpolation bicubique, contours un peu renforcés).
+ * De loin, rien ne change.
+ */
+function netDePres(materiau) {
+  materiau.onBeforeCompile = programme => {
+    programme.fragmentShader = programme.fragmentShader.replace('#include <map_fragment>', /* glsl */`
+      vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+      {
+        vec2 taille = vec2( textureSize( map, 0 ) ), pos = vMapUv * taille;
+        float agrandie = 1.0 - smoothstep( 0.65, 1.0, max( length( dFdx( pos ) ), length( dFdy( pos ) ) ) );
+        if ( agrandie > 0.0 ) {
+          vec2 c = floor( pos - 0.5 ) + 0.5, f = pos - c;
+          vec2 p0 = f * ( -0.5 + f * ( 1.0 - 0.5 * f ) ), p3 = f * f * ( -0.5 + 0.5 * f );
+          vec2 p2 = f * ( 0.5 + f * ( 2.0 - 1.5 * f ) ), pm = 1.0 - p0 - p3;
+          vec2 u0 = ( c - 1.0 ) / taille, um = ( c + p2 / pm ) / taille, u3 = ( c + 2.0 ) / taille;
+          #define LIRE( a, b ) textureLod( map, vec2( a, b ), 0.0 ).rgb
+          vec3 net = ( LIRE( u0.x, u0.y ) * p0.x + LIRE( um.x, u0.y ) * pm.x + LIRE( u3.x, u0.y ) * p3.x ) * p0.y
+                   + ( LIRE( u0.x, um.y ) * p0.x + LIRE( um.x, um.y ) * pm.x + LIRE( u3.x, um.y ) * p3.x ) * pm.y
+                   + ( LIRE( u0.x, u3.y ) * p0.x + LIRE( um.x, u3.y ) * pm.x + LIRE( u3.x, u3.y ) * p3.x ) * p3.y;
+          net += ( net - textureLod( map, vMapUv, 1.5 ).rgb ) * ${NETTETE_DE_PRES.toFixed(2)};
+          sampledDiffuseColor.rgb = mix( sampledDiffuseColor.rgb, max( net, vec3( 0.0 ) ), agrandie );
+        }
+      }
+      diffuseColor *= sampledDiffuseColor;`);
+  };
+  materiau.customProgramCacheKey = () => 'netDePres';
+  return materiau;
+}
 /** Texture d'une photo, encore vide : son image arrive dans chargerSalon. */
 function photo(fichier, couleur, anisotropie) {
   const t = new THREE.Texture();
